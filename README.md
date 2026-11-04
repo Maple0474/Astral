@@ -96,6 +96,12 @@ Wine/Proton 里没有「微软雅黑」，旧版界面会出现「启.游.」这
 安装一个即可（如 `sudo apt install fonts-noto-cjk` / `sudo pacman -S noto-fonts-cjk`），
 或把字体文件直接放进 `assets/fonts/`。
 
+### 托盘
+
+Wine/Proton 下托盘图标依赖 Wine 的系统托盘桥接，KDE Plasma（尤其 Wayland）上常常看不到。
+因此 `gui.tray_hide_mode` 默认 `auto`：Wine/Proton 下关闭窗口改为**最小化到任务栏**，
+原生 Windows 下仍隐藏到托盘。可显式设为 `hide` 或 `minimize`。关闭窗口的询问框里也有「退出」按钮。
+
 ## 构建
 
 ```
@@ -152,3 +158,12 @@ and registers it with the UI, in this order:
 The `[dbg] UI font:` line at the top of the log shows which font was picked. If you have
 no CJK font installed, install one (e.g. `sudo apt install fonts-noto-cjk`,
 `sudo pacman -S noto-fonts-cjk`) or drop a font file into `assets/fonts/`.
+
+### System tray under Wine / Proton
+
+Under Wine/Proton the tray icon depends on Wine's system tray bridge, which often does not
+show up in KDE Plasma's tray (especially on Wayland, or with Proton's Wayland driver).
+Hiding the window would then leave the launcher running with no way back, so
+`gui.tray_hide_mode` defaults to `auto`: under Wine/Proton closing the window **minimizes
+it to the taskbar** instead, while native Windows still hides it to the tray. Set it to
+`hide` or `minimize` to force either behaviour. The close dialog also has a **Quit** button.

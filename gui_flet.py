@@ -869,6 +869,33 @@ class App:
         self._show_dialog(dlg)
         return await fut
 
+    async def _ui_choice(self, title, text, choices, cancel_value=None):
+        """多选一对话框。choices = [(返回值, 按钮文字, 是否主按钮)]；
+        Esc / 旁路关闭返回 cancel_value。"""
+        fut = self.page.loop.create_future()
+
+        def resolve(v):
+            if not fut.done():
+                fut.set_result(v)
+
+        def close(v):
+            resolve(v)
+            self.page.pop_dialog()
+
+        actions = []
+        for value, label, primary in choices:
+            btn_cls = ft.FilledButton if primary else ft.TextButton
+            actions.append(btn_cls(label, on_click=lambda e, v=value: close(v)))
+        dlg = ft.AlertDialog(
+            modal=True, title=ft.Text(title),
+            content=ft.Container(ft.Text(text, size=13), width=430),
+            actions=actions,
+            actions_alignment=ft.MainAxisAlignment.END,
+        )
+        dlg.on_dismiss = lambda e: resolve(cancel_value)
+        self._show_dialog(dlg)
+        return await fut
+
     async def _ui_credentials(self):
         """账号密码输入框，返回 (user_id, password) 或 None。"""
         fut = self.page.loop.create_future()
@@ -1819,8 +1846,8 @@ class App:
             self._tray_intents = queue.Queue()
             self._tray = TrayIcon(self._tray_intents,
                                   tooltip="CZN Launcher Lite")
-            self._tray.start(info=_("托盘模式已启用 —— 关闭窗口将先询问"),
-                             title="CZN Launcher Lite")
+            ok = self._tray.start(info=_("托盘模式已启用 —— 关闭窗口将先询问"),
+                                  title="CZN Launcher Lite")
         except Exception as e:
             self._tray = None
             self._tray_intents = None
@@ -1832,7 +1859,26 @@ class App:
         self.tray_switch.value = True
         self.tray_switch.update()
         self.log_line(_("[*] 托盘模式已启用：关闭窗口将先询问，再决定是否隐藏"))
+        if not ok:
+            self.log_line(_("[!] 托盘图标注册失败（Shell_NotifyIcon 返回失败），"
+                            "系统托盘里不会出现图标"))
+        if _is_wine():
+            self.log_line(_("[!] Wine/Proton 下托盘图标依赖 Wine 的系统托盘桥接，"
+                            "KDE Plasma 等桌面上常常看不到图标"))
+        if self._tray_hide_mode() == "minimize":
+            self.log_line(_("[*] 关闭窗口时将最小化到任务栏而不是隐藏，避免窗口找不回来"
+                            "（config.json → gui.tray_hide_mode）"))
         self.set_status(_("状态: 托盘模式已启用"))
+
+    def _tray_hide_mode(self) -> str:
+        """gui.tray_hide_mode：hide = 隐藏窗口（只能从托盘恢复）；
+        minimize = 最小化到任务栏；auto（默认）= Wine/Proton 下 minimize，
+        原生 Windows 下 hide。"""
+        mode = str(cl._cfg("gui", "tray_hide_mode", default="auto") or "auto")
+        mode = mode.strip().lower()
+        if mode in ("hide", "minimize"):
+            return mode
+        return "minimize" if _is_wine() else "hide"
 
     def _tray_off(self):
         if self._tray is not None:
@@ -1865,6 +1911,7 @@ class App:
 
     def _tray_restore(self):
         self.page.window.visible = True
+        self.page.window.minimized = False
         self.page.window.focused = True
         self.page.update()
         self.set_status(_("状态: 已从托盘恢复"))
@@ -1876,18 +1923,39 @@ class App:
         if self._tray is None:
             await self._really_close()
             return
-        if cl._cfg_bool("gui", "tray_confirm_on_hide", default=True) and \
-                not await self._ui_confirm(
-                    _("隐藏到托盘"),
-                    _("将把窗口隐藏到托盘，程序继续在后台运行。\n"
-                    "正在执行的任务与游戏会话不会中断。\n\n"
-                    "要真正退出：右键托盘图标 → 退出。\n\n"
-                    "确定隐藏到托盘吗？")):
-            return
-        self.page.window.visible = False
+        minimize = self._tray_hide_mode() == "minimize"
+        if cl._cfg_bool("gui", "tray_confirm_on_hide", default=True):
+            if minimize:
+                title = _("最小化到任务栏")
+                text = _("将把窗口最小化到任务栏，程序继续在后台运行。\n"
+                         "正在执行的任务与游戏会话不会中断。\n\n"
+                         "也可以直接点「退出」关闭启动器。")
+            else:
+                title = _("隐藏到托盘")
+                text = _("将把窗口隐藏到托盘，程序继续在后台运行。\n"
+                         "正在执行的任务与游戏会话不会中断。\n\n"
+                         "要真正退出：右键托盘图标 → 退出。\n\n"
+                         "确定隐藏到托盘吗？")
+            choice = await self._ui_choice(title, text, [
+                ("cancel", _("取消"), False),
+                ("quit", _("退出"), False),
+                ("hide", _("最小化") if minimize else _("隐藏"), True),
+            ], cancel_value="cancel")
+            if choice == "quit":
+                await self._really_close()
+                return
+            if choice != "hide":
+                return
+        if minimize:
+            self.page.window.minimized = True
+        else:
+            self.page.window.visible = False
         self.page.update()
         self._tray.set_tip("CZN Launcher Lite —— %s" % self.status_text.value)
-        self.log_line(_("[*] 已隐藏到托盘 —— 程序仍在后台运行，游戏会话保持"))
+        if minimize:
+            self.log_line(_("[*] 已最小化到任务栏 —— 程序仍在后台运行，游戏会话保持"))
+        else:
+            self.log_line(_("[*] 已隐藏到托盘 —— 程序仍在后台运行，游戏会话保持"))
 
     async def _really_close(self):
         """真正的退出路径：置取消 → 停管道 → 摘托盘 → 销毁窗口，进程随即结束。"""

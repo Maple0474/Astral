@@ -521,6 +521,26 @@ EN = {
         "[!] No CJK font found, Chinese text may render with missing glyphs; "
         "install Noto Sans CJK, or put a font file into assets/fonts/",
 
+    "最小化到任务栏": "Minimize to taskbar",
+    "将把窗口最小化到任务栏，程序继续在后台运行。\n正在执行的任务与游戏会话不会中断。\n\n"
+    "也可以直接点「退出」关闭启动器。":
+        "The window will be minimized to the taskbar and the launcher keeps running "
+        "in the background.\nRunning tasks and the game session are not "
+        "interrupted.\n\nYou can also click \"Quit\" to close the launcher.",
+    "最小化": "Minimize",
+    "隐藏": "Hide",
+    "[!] 托盘图标注册失败（Shell_NotifyIcon 返回失败），系统托盘里不会出现图标":
+        "[!] Tray icon registration failed (Shell_NotifyIcon returned an error), no "
+        "icon will appear in the system tray",
+    "[!] Wine/Proton 下托盘图标依赖 Wine 的系统托盘桥接，KDE Plasma 等桌面上常常看不到图标":
+        "[!] Under Wine/Proton the tray icon relies on Wine's system tray bridge and "
+        "often does not show up on desktops such as KDE Plasma",
+    "[*] 关闭窗口时将最小化到任务栏而不是隐藏，避免窗口找不回来（config.json → gui.tray_hide_mode）":
+        "[*] Closing the window will minimize it to the taskbar instead of hiding it, "
+        "so it can't get lost (config.json → gui.tray_hide_mode)",
+    "[*] 已最小化到任务栏 —— 程序仍在后台运行，游戏会话保持":
+        "[*] Minimized to taskbar — still running in the background, game session kept",
+
     # ---------------- tray_flet.py ----------------
     "托盘窗口初始化超时": "Tray window initialization timed out",
     "显示窗口": "Show window",
