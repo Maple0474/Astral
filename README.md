@@ -102,6 +102,8 @@ Wine/Proton 下托盘图标依赖 Wine 的系统托盘桥接，KDE Plasma（尤�
 因此 `gui.tray_hide_mode` 默认 `auto`：Wine/Proton 下关闭窗口改为**最小化到任务栏**，
 原生 Windows 下仍隐藏到托盘。可显式设为 `hide` 或 `minimize`。关闭窗口的询问框里也有「退出」按钮。
 
+`gui.tray_enabled` 为 `true` 时启动即直接启用托盘，不再弹确认框；界面上的托盘开关会自动写回此项。
+
 ## 构建
 
 ```
@@ -171,6 +173,9 @@ Hiding the window would then leave the launcher running with no way back, so
 `gui.tray_hide_mode` defaults to `auto`: under Wine/Proton closing the window **minimizes
 it to the taskbar** instead, while native Windows still hides it to the tray. Set it to
 `hide` or `minimize` to force either behaviour. The close dialog also has a **Quit** button.
+
+With `gui.tray_enabled: true` the tray is turned on at startup without a confirmation prompt;
+flipping the **Tray** switch in the UI saves this setting for you.
 
 ### Building
 

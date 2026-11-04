@@ -292,6 +292,8 @@ class App:
         p.window.min_width = 900
         p.window.min_height = 600
         p.window.prevent_close = True       # 关闭走确认/退出流程
+        if self._icon_path():
+            p.window.icon = str(self._icon_path())
         p.window.on_event = self._on_window_event
         p.on_resize = self._on_page_resize  # 二维码图区随窗口高度自适应
         p.on_error = self._on_page_error
@@ -307,6 +309,11 @@ class App:
         if getattr(sys, "frozen", False):
             return Path(sys.executable).parent
         return Path(__file__).parent
+
+    def _icon_path(self):
+        """assets/icon.ico（托盘与窗口图标）；缺失返回 None。"""
+        ico = self._base_dir() / "assets" / "icon.ico"
+        return ico if ico.exists() else None
 
     def _qr_path(self) -> Path:
         return self._base_dir() / "qr.png"
@@ -568,8 +575,10 @@ class App:
         self._refresh_path_display()
         self._apply_qr_size(p.width or 1180, p.height or 720)   # 初始图区尺寸
         # 配置里预置了托盘时：仍要显式确认一次才真正启用（决不默认生效）
+        # 配置里写了 tray_enabled=true 就直接启用，不再弹确认框
+        # （确认框只在界面上手动打开开关时出现）
         if first and cl._cfg_bool("gui", "tray_enabled", default=False):
-            p.run_task(self._tray_enable_flow)
+            self._tray_on()
 
     # ---- 界面语言切换（就地重建界面，日志与任务状态保留） ----
     def _switch_language(self, e=None):
@@ -1845,7 +1854,8 @@ class App:
             from tray_flet import TrayIcon
             self._tray_intents = queue.Queue()
             self._tray = TrayIcon(self._tray_intents,
-                                  tooltip="CZN Launcher Lite")
+                                  tooltip="CZN Launcher Lite",
+                                  icon_path=self._icon_path())
             ok = self._tray.start(info=_("托盘模式已启用 —— 关闭窗口将先询问"),
                                   title="CZN Launcher Lite")
         except Exception as e:
@@ -1891,8 +1901,13 @@ class App:
     async def _toggle_tray(self, e=None):
         if not self.tray_switch.value:
             self._tray_off()
-            return
-        await self._tray_enable_flow()
+        else:
+            await self._tray_enable_flow()
+        # 记住开关状态：下次启动按 config 直接生效
+        try:
+            cl.save_gui_setting("tray_enabled", self._tray is not None)
+        except Exception as exc:
+            self.log_line(_("[x] 写入 config.json 失败：%s") % exc)
 
     def _drain_tray(self):
         """把托盘回调投递的意图在界面泵（事件循环）里执行。"""

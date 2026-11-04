@@ -62,6 +62,7 @@ jobs:
       - name: Build with PyInstaller
         run: |
           python -m PyInstaller --noconfirm --clean --windowed --name $env:APP_NAME `
+            --icon assets\icon.ico `
             --collect-all flet --collect-all flet_desktop --collect-all flet_video `
             --collect-all curl_cffi --exclude-module numpy --exclude-module customtkinter `
             --add-data "vendor\flet-windows.zip;flet_desktop/app" `
@@ -74,6 +75,7 @@ jobs:
           Copy-Item config.json $dist/
           New-Item -ItemType Directory -Force "$dist/assets/videos" | Out-Null
           Copy-Item assets/videos/*.mp4 "$dist/assets/videos/"
+          Copy-Item assets/icon.ico "$dist/assets/"
           if (Test-Path assets/fonts) {
             New-Item -ItemType Directory -Force "$dist/assets/fonts" | Out-Null
             Copy-Item assets/fonts/* "$dist/assets/fonts/"

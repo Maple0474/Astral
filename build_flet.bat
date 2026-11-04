@@ -60,7 +60,7 @@ if errorlevel 1 (
 )
 
 echo [3/4] building (this takes 1-3 minutes)...
-set ARGS=--noconfirm --clean --windowed --name czn-lite-flet --collect-all flet --collect-all flet_desktop --collect-all flet_video --collect-all curl_cffi --exclude-module numpy --exclude-module customtkinter --add-data "vendor\flet-windows.zip;flet_desktop/app"
+set ARGS=--noconfirm --clean --windowed --name czn-lite-flet --icon assets\icon.ico --collect-all flet --collect-all flet_desktop --collect-all flet_video --collect-all curl_cffi --exclude-module numpy --exclude-module customtkinter --add-data "vendor\flet-windows.zip;flet_desktop/app"
 py -m PyInstaller %ARGS% gui_flet.py
 if errorlevel 1 (
     echo [x] build failed
@@ -72,6 +72,7 @@ echo [4/4] placing config files...
 copy /y config.json dist\czn-lite-flet\ >nul
 mkdir dist\czn-lite-flet\assets\videos >nul 2>nul
 copy /y assets\videos\*.mp4 dist\czn-lite-flet\assets\videos\ >nul
+copy /y assets\icon.ico dist\czn-lite-flet\assets\ >nul
 if exist assets\fonts (
     mkdir dist\czn-lite-flet\assets\fonts >nul 2>nul
     copy /y assets\fonts\*.* dist\czn-lite-flet\assets\fonts\ >nul
