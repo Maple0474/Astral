@@ -35,6 +35,8 @@ import queue
 import threading
 from ctypes import wintypes
 
+from i18n import _
+
 WM_CB = 0x8000 + 1                      # WM_APP + 1
 _ICON_ID = 1
 _CLASS = "CznLiteTrayWndF"
@@ -67,9 +69,11 @@ class TrayIcon:
         tray.destroy()
     """
 
-    def __init__(self, pending: "queue.Queue[str]", tooltip="CZN Launcher Lite"):
+    def __init__(self, pending: "queue.Queue[str]", tooltip="CZN Launcher Lite",
+                 icon_path=None):
         self.pending = pending
         self._tooltip = tooltip
+        self._icon_path = icon_path
         self._hwnd = None
         self._hicon = None
         self._visible = False
@@ -79,19 +83,33 @@ class TrayIcon:
     # ---- 生命周期 ----
     def start(self, info=None, title=None):
         """启动托盘线程并显示图标。info 非空时弹一次气泡。"""
-        import win32api
-        import win32con
-        import win32gui
-
-        self._hicon = win32gui.LoadIcon(0, win32con.IDI_APPLICATION)
+        self._hicon = self._load_icon()
         self._thread = threading.Thread(target=self._run, daemon=True,
                                         name="czn-tray")
         self._thread.start()
         if not self._ready.wait(5):
-            raise RuntimeError("托盘窗口初始化超时")
+            raise RuntimeError(_("托盘窗口初始化超时"))
         ok = self._show(_NIM_ADD, info=info, title=title)
         self._visible = ok
         return ok
+
+    def _load_icon(self):
+        """程序自带图标（assets/icon.ico，按托盘小图标尺寸加载）；
+        读不到时退回系统默认的应用程序图标。"""
+        import win32api
+        import win32con
+        import win32gui
+
+        if self._icon_path:
+            try:
+                cx = win32api.GetSystemMetrics(win32con.SM_CXSMICON) or 16
+                cy = win32api.GetSystemMetrics(win32con.SM_CYSMICON) or 16
+                return win32gui.LoadImage(0, str(self._icon_path),
+                                          win32con.IMAGE_ICON, cx, cy,
+                                          win32con.LR_LOADFROMFILE)
+            except Exception:
+                pass
+        return win32gui.LoadIcon(0, win32con.IDI_APPLICATION)
 
     def _run(self):
         """托盘线程主体：注册窗口类 → 建窗 → 消息泵。"""
@@ -141,8 +159,8 @@ class TrayIcon:
         menu = None
         try:
             menu = win32gui.CreatePopupMenu()
-            win32gui.AppendMenu(menu, 0, 1, "显示窗口")
-            win32gui.AppendMenu(menu, 0, 2, "退出")
+            win32gui.AppendMenu(menu, 0, 1, _("显示窗口"))
+            win32gui.AppendMenu(menu, 0, 2, _("退出"))
             win32gui.SetForegroundWindow(hwnd)      # 菜单能收起的前提
             x, y = win32gui.GetCursorPos()
             cmd = win32gui.TrackPopupMenu(
