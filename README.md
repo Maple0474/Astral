@@ -104,6 +104,20 @@ Wine/Proton 下托盘图标依赖 Wine 的系统托盘桥接，KDE Plasma（尤�
 
 `gui.tray_enabled` 为 `true` 时启动即直接启用托盘，不再弹确认框；界面上的托盘开关会自动写回此项。
 
+### 任务栏图标模糊（Lutris）
+
+Flet 只给窗口 32×32 的图标，Wine 原样交给 Linux 桌面，放大后就糊了。程序目录里的
+`linux_desktop_icon.py` 可以自动修正（在 Linux 里用系统 python3 运行，**不要**经 Wine）：
+
+```
+python3 linux_desktop_icon.py
+```
+
+它会找到可执行文件在本目录的 Lutris 游戏，在其配置里加环境变量 `GAMEID=umu-cznlite`
+（原文件备份为 `.bak`），使窗口类名变为 `steam_app_cznlite`；再安装 256 px 图标和对应
+`StartupWMClass` 的隐藏 `.desktop` 文件。之后从 Lutris 重启启动器即可。
+`--dry-run` 只预览，`--remove` 撤销桌面文件与图标，`--wm-class <类名>` 可跳过 Lutris 手动指定。
+
 ## 构建
 
 ```
@@ -176,6 +190,24 @@ it to the taskbar** instead, while native Windows still hides it to the tray. Se
 
 With `gui.tray_enabled: true` the tray is turned on at startup without a confirmation prompt;
 flipping the **Tray** switch in the UI saves this setting for you.
+
+### Blurry taskbar icon under Lutris
+
+Flet gives its window only a 32×32 icon, and Wine passes exactly that to the Linux
+desktop, which then scales it up. `linux_desktop_icon.py` (in the program folder, next to
+`assets/`) fixes this. Run it on Linux with the system `python3`, **not** through Wine:
+
+```
+python3 linux_desktop_icon.py
+```
+
+It finds the Lutris game whose executable is in that folder and adds the environment
+variable `GAMEID=umu-cznlite` to its config (the original is kept as `.bak`). That changes
+the window class from the shared `steam_app_default` to `steam_app_cznlite`. It then
+installs a 256 px icon and a hidden `.desktop` file with the matching `StartupWMClass`.
+Restart the launcher from Lutris afterwards. `--dry-run` only previews the changes,
+`--remove` deletes the desktop file and icon, and `--wm-class <class>` skips Lutris and
+uses the class you give it (see `xprop WM_CLASS`).
 
 ### Building
 

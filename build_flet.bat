@@ -73,6 +73,7 @@ copy /y config.json dist\czn-lite-flet\ >nul
 mkdir dist\czn-lite-flet\assets\videos >nul 2>nul
 copy /y assets\videos\*.mp4 dist\czn-lite-flet\assets\videos\ >nul
 copy /y assets\icon.ico dist\czn-lite-flet\assets\ >nul
+copy /y linux_desktop_icon.py dist\czn-lite-flet\ >nul
 if exist assets\fonts (
     mkdir dist\czn-lite-flet\assets\fonts >nul 2>nul
     copy /y assets\fonts\*.* dist\czn-lite-flet\assets\fonts\ >nul
