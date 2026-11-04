@@ -73,6 +73,15 @@ copy /y config.json dist\czn-lite-flet\ >nul
 mkdir dist\czn-lite-flet\assets\videos >nul 2>nul
 copy /y assets\videos\*.mp4 dist\czn-lite-flet\assets\videos\ >nul
 copy /y assets\icon.ico dist\czn-lite-flet\assets\ >nul
+rem 512 px copy of the 2048 px icon.png for linux_desktop_icon.py (sharp
+rem taskbar icon on Linux, ~0.5 MB instead of 5.5 MB). Pillow is required above.
+py -c "from PIL import Image; Image.open(r'assets\icon.png').convert('RGBA').resize((512, 512), Image.Resampling.LANCZOS).save(r'dist\czn-lite-flet\assets\icon.png', optimize=True)"
+if errorlevel 1 (
+    echo [x] could not make the 512 px icon.png
+    pause
+    exit /b 1
+)
+copy /y linux_desktop_icon.py dist\czn-lite-flet\ >nul
 if exist assets\fonts (
     mkdir dist\czn-lite-flet\assets\fonts >nul 2>nul
     copy /y assets\fonts\*.* dist\czn-lite-flet\assets\fonts\ >nul
