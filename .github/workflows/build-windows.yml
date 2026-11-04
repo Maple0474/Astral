@@ -1,0 +1,112 @@
+# Builds the Windows package (same steps as build_flet.bat) on a GitHub-hosted
+# Windows runner, so it can be produced from a Linux machine.
+#
+# - Every push / pull request / manual run uploads the zipped package as a
+#   workflow artifact (Actions tab → run → "Artifacts").
+# - Pushing a tag like v0.2.0 also attaches the zip to a GitHub Release.
+name: Build Windows package
+
+on:
+  push:
+    branches: ["**"]
+    tags: ["v*"]
+    paths-ignore: ["**.md", "LICENSE"]
+  pull_request:
+    paths-ignore: ["**.md", "LICENSE"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  FLET_VER: "1.0.3"
+  # sha256 of flet-windows.zip v1.0.3 (same value as in build_flet.bat)
+  FLET_ZIP_SHA256: "b92a6905b948b9a565e2163d8a3c878cd0499a7997bc0ef37b7c4cac9eae6bff"
+  APP_NAME: czn-lite-flet
+
+jobs:
+  build:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements.txt
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt pyinstaller
+
+      - name: Check interpreter matches requirements.txt
+        # Same check as build_flet.bat step 1: a mismatched Flet trio only
+        # warns at build time and then crashes the frozen app at startup.
+        run: |
+          python -c "import certifi, flet, flet_desktop, flet_video, sys; from importlib.metadata import version as V; ok = tuple(int(x) for x in V('pillow').split('.'))[:2] >= (13, 0) and tuple(int(x) for x in V('certifi').split('.')) >= (2026, 10, 19) and all(V(p) == '$env:FLET_VER' for p in ('flet', 'flet-desktop', 'flet-video')); sys.exit(0 if ok else 1)"
+          if ($LASTEXITCODE -ne 0) { throw "interpreter does not match requirements.txt" }
+
+      - name: Download bundled Flet desktop client
+        run: |
+          New-Item -ItemType Directory -Force vendor | Out-Null
+          $url = "https://github.com/flet-dev/flet/releases/download/v$env:FLET_VER/flet-windows.zip"
+          Invoke-WebRequest -Uri $url -OutFile vendor/flet-windows.zip
+          $hash = (Get-FileHash vendor/flet-windows.zip -Algorithm SHA256).Hash.ToLower()
+          if ($hash -ne $env:FLET_ZIP_SHA256) { throw "flet-windows.zip sha256 mismatch: $hash" }
+
+      - name: Build with PyInstaller
+        run: |
+          python -m PyInstaller --noconfirm --clean --windowed --name $env:APP_NAME `
+            --collect-all flet --collect-all flet_desktop --collect-all flet_video `
+            --collect-all curl_cffi --exclude-module numpy --exclude-module customtkinter `
+            --add-data "vendor\flet-windows.zip;flet_desktop/app" `
+            gui_flet.py
+          if ($LASTEXITCODE -ne 0) { throw "PyInstaller failed" }
+
+      - name: Place config and assets
+        run: |
+          $dist = "dist/$env:APP_NAME"
+          Copy-Item config.json $dist/
+          New-Item -ItemType Directory -Force "$dist/assets/videos" | Out-Null
+          Copy-Item assets/videos/*.mp4 "$dist/assets/videos/"
+          if (Test-Path assets/fonts) {
+            New-Item -ItemType Directory -Force "$dist/assets/fonts" | Out-Null
+            Copy-Item assets/fonts/* "$dist/assets/fonts/"
+          }
+          if (-not (Test-Path "$dist/_internal/flet_desktop/app/flet-windows.zip")) {
+            throw "bundled client missing in dist - package is NOT offline-capable"
+          }
+
+      - name: Zip package
+        id: zip
+        run: |
+          $ver = if ($env:GITHUB_REF_TYPE -eq "tag") { $env:GITHUB_REF_NAME } else { "$env:GITHUB_SHA".Substring(0, 7) }
+          $zip = "$env:APP_NAME-$ver-windows-x64.zip"
+          Compress-Archive -Path "dist/$env:APP_NAME" -DestinationPath $zip
+          "zip=$zip" >> $env:GITHUB_OUTPUT
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ env.APP_NAME }}-windows-x64
+          path: ${{ steps.zip.outputs.zip }}
+          if-no-files-found: error
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: ${{ env.APP_NAME }}-windows-x64
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: "*.zip"
+          generate_release_notes: true

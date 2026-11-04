@@ -108,6 +108,10 @@ Wine/Proton 下托盘图标依赖 Wine 的系统托盘桥接，KDE Plasma（尤�
 双击运行 build_flet.bat
 ```
 
+也可以不在 Windows 上构建：仓库自带 GitHub Actions（`.github/workflows/build-windows.yml`），
+每次推送都会在 Windows 机器上打包，成品 zip 在 Actions 页面对应运行的 Artifacts 里下载；
+推送 `v*` 标签（如 `v0.2.0`）时还会自动发布到 Releases。
+
 ## 许可
 
 GNU General Public License v3.0，见 [LICENSE](LICENSE)。assets 目录内素材遵循各自独立协议，不属于本项目作者所有
@@ -167,3 +171,11 @@ Hiding the window would then leave the launcher running with no way back, so
 `gui.tray_hide_mode` defaults to `auto`: under Wine/Proton closing the window **minimizes
 it to the taskbar** instead, while native Windows still hides it to the tray. Set it to
 `hide` or `minimize` to force either behaviour. The close dialog also has a **Quit** button.
+
+### Building
+
+On Windows run `build_flet.bat`. From Linux (or anywhere), let GitHub build it: the
+workflow in `.github/workflows/build-windows.yml` runs on every push, pull request, or
+manual trigger (Actions tab → *Build Windows package* → *Run workflow*) and uploads
+`czn-lite-flet-<commit>-windows-x64.zip` under the run's **Artifacts**. Pushing a tag such
+as `v0.2.0` also publishes the zip as a GitHub Release.
