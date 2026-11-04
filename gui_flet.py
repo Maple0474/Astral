@@ -59,6 +59,8 @@ import flet as ft
 import flet_video
 
 import czn_lite as cl          # ← 真逻辑本体(同一目录)
+import i18n
+from i18n import _, tr_line
 
 # ---------------- 配色（现代暗色） ----------------
 C_BG        = "#0e1013"        # 页面底色
@@ -97,14 +99,119 @@ TAG_COLOR = {t: c for t, _prefixes, c in TAG_RULES}
 def _status_color(text: str) -> str:
     """状态栏指示点配色：绿=游戏中，蓝=进行中，红=异常，灰=空闲。"""
     t = text or ""
-    if "游戏运行中" in t:
+    low = t.lower()
+    if "游戏运行中" in t or "game running" in low:
         return C_OK
-    if any(k in t for k in ("失败", "异常", "错误", "未通过", "缺失")):
+    if any(k in t for k in ("失败", "异常", "错误", "未通过", "缺失")) or \
+            any(k in low for k in ("fail", "error", "missing", "not found",
+                                   "not passed")):
         return C_ERR
     if any(k in t for k in ("运行中", "下载", "等待", "兑换", "采集",
-                            "校验", "检查", "续期", "登录中", "安装")):
+                            "校验", "检查", "续期", "登录中", "安装")) or \
+            any(k in low for k in ("running", "waiting", "exchanging",
+                                   "collecting", "renewing", "logging in",
+                                   "requesting", "starting", "launching",
+                                   "clearing")):
         return C_ACCENT
     return C_DIM
+
+
+# ==================== 界面字体（CJK） ====================
+# 原先写死 "Microsoft YaHei UI"：Windows 自带，但 Wine / Proton 下没有，
+# Flutter 只能按字逐个回落，结果「启动游戏」显示成「启.游.」。
+# 这里找一个真正的中文字体文件，通过 page.fonts 直接注册给 Flutter：
+#   ① config.json → gui.font_file（手动指定）
+#   ② 程序目录下 assets/fonts/ 里的任意 .ttf/.otf/.ttc
+#   ③ 原生 Windows 且装了微软雅黑 → 沿用系统字体（行为与之前一致）
+#   ④ Windows 字体目录里其他中文字体 / Wine 下经 Z: 盘找 Linux 系统字体
+UI_FONT_FAMILY = "CznUiFont"
+_FONT_EXTS = (".ttf", ".otf", ".ttc", ".otc")
+# 文件名优先级：越靠前越好（简体优先，其次泛 CJK）
+_FONT_NAME_PREFS = (
+    "msyh.ttc", "msyh.ttf", "deng.ttf", "simhei.ttf",
+    "notosanssc-regular", "notosanscjksc-regular", "notosanscjk-regular",
+    "notosanscjk-vf", "sourcehansanssc-regular", "sourcehansanscn-regular",
+    "sourcehansans-regular", "wqy-microhei", "wqy-zenhei",
+    "droidsansfallbackfull", "droidsansfallback", "simsun.ttc", "msjh.ttc",
+)
+
+
+def _is_wine() -> bool:
+    try:
+        import ctypes
+        return hasattr(ctypes.windll.ntdll, "wine_get_version")
+    except Exception:
+        return False
+
+
+def _font_rank(name: str):
+    n = name.lower()
+    if not n.endswith(_FONT_EXTS):
+        return None
+    for i, pref in enumerate(_FONT_NAME_PREFS):
+        if n.startswith(pref):
+            # 粗体/细体等变体靠后
+            heavy = any(w in n for w in ("bold", "black", "light", "thin",
+                                         "medium", "heavy", "mono", "serif"))
+            return i * 2 + (1 if heavy else 0)
+    return None
+
+
+def _best_font_in(dirs, max_files=20000):
+    best = None
+    seen = 0
+    for d in dirs:
+        if not d or not os.path.isdir(d):
+            continue
+        for root, _dirs, files in os.walk(d):
+            for f in files:
+                seen += 1
+                r = _font_rank(f)
+                if r is not None and (best is None or r < best[0]):
+                    best = (r, os.path.join(root, f))
+                if seen > max_files:
+                    break
+        if best is not None and best[0] < 4:
+            break
+    return best[1] if best else None
+
+
+def resolve_ui_font(base_dir: Path):
+    """返回 (font_family, 字体文件路径或 None, 说明)。"""
+    custom = str(cl._cfg("gui", "font_file", default="") or "").strip()
+    if custom:
+        if os.path.isfile(custom):
+            return UI_FONT_FAMILY, custom, "config gui.font_file"
+        cl.CONFIG_NOTES.append("gui.font_file 不存在：%s" % custom)
+    local = base_dir / "assets" / "fonts"
+    if local.is_dir():
+        files = sorted(f for f in local.iterdir()
+                       if f.suffix.lower() in _FONT_EXTS)
+        if files:
+            ranked = sorted(files, key=lambda f: (_font_rank(f.name) is None,
+                                                  _font_rank(f.name) or 0))
+            return UI_FONT_FAMILY, str(ranked[0]), "assets/fonts"
+    windir = os.environ.get("WINDIR") or os.environ.get("SystemRoot") or r"C:\Windows"
+    win_fonts = os.path.join(windir, "Fonts")
+    wine = _is_wine()
+    if not wine and os.path.exists(os.path.join(win_fonts, "msyh.ttc")):
+        return "Microsoft YaHei UI", None, "system (Microsoft YaHei UI)"
+    dirs = [win_fonts]
+    if wine or os.name != "nt":
+        # Wine 把 Linux 根目录映射为 Z:；Steam Proton 的容器把宿主机字体
+        # 挂在 /run/host/... 下。
+        z = "Z:" if os.name == "nt" else ""
+        home = os.environ.get("HOME", "")
+        linux_dirs = ["/run/host/fonts", "/run/host/local-fonts",
+                      "/run/host/user-fonts", "/run/host/usr/share/fonts",
+                      "/usr/share/fonts", "/usr/local/share/fonts"]
+        if home.startswith("/"):
+            linux_dirs += [home + "/.local/share/fonts", home + "/.fonts"]
+        dirs += [z + d.replace("/", os.sep) if z else d for d in linux_dirs]
+    found = _best_font_in(dirs)
+    if found:
+        return UI_FONT_FAMILY, found, found
+    return "Microsoft YaHei UI", None, None
 
 
 class _LineWriter(io.TextIOBase):
@@ -150,12 +257,17 @@ class App:
 
         # ---- 页面基础 ----
         p = self.page
-        p.title = "ChaosZeroNightmareLauncher-Lite 卡厄思梦境极简启动器"
+        p.title = _("ChaosZeroNightmareLauncher-Lite 卡厄思梦境极简启动器")
         p.bgcolor = C_BG
         p.padding = 0
         p.theme_mode = ft.ThemeMode.DARK
+        family, font_path, font_note = resolve_ui_font(self._base_dir())
+        self._font_family = family
+        self._font_note = font_note
+        if font_path:
+            p.fonts = {family: font_path}
         p.theme = ft.Theme(
-            font_family="Microsoft YaHei UI",
+            font_family=family,
             color_scheme_seed=C_ACCENT,
             color_scheme=ft.ColorScheme(
                 primary=C_ACCENT, on_primary="#ffffff",
@@ -200,7 +312,7 @@ class App:
         return self._base_dir() / "qr.png"
 
     # ================= UI 构建 =================
-    def _build_ui(self):
+    def _build_ui(self, first=True):
         p = self.page
         self.task_buttons: list[ft.Button] = []   # 运行中禁用的任务按钮
 
@@ -211,7 +323,7 @@ class App:
                 ft.Column([
                     ft.Text("CZN Launcher Lite", size=22, weight=ft.FontWeight.BOLD,
                             color=C_FG),
-                    ft.Text("Chaos Zero Nightmare · 第三方极简启动器",
+                    ft.Text(_("Chaos Zero Nightmare · 第三方极简启动器"),
                             size=12, color=C_DIM),
                 ], spacing=0),
                 ft.Container(expand=True),
@@ -224,13 +336,22 @@ class App:
                 ),
                 ft.TextButton(
                     content=ft.Row([ft.Icon(ft.Icons.HELP_OUTLINE, size=16),
-                                    ft.Text("使用说明", size=13)],
+                                    ft.Text(_("使用说明"), size=13)],
                                    spacing=5, tight=True),
                     height=34, on_click=self._open_help,
                     style=ft.ButtonStyle(color=C_DIM),
                 ),
+                ft.TextButton(
+                    content=ft.Row([ft.Icon(ft.Icons.TRANSLATE, size=16),
+                                    ft.Text("中文" if i18n.is_en() else "English",
+                                            size=13)],
+                                   spacing=5, tight=True),
+                    height=34, on_click=self._switch_language,
+                    tooltip=_("语言"),
+                    style=ft.ButtonStyle(color=C_DIM),
+                ),
                 ft.Container(width=4),
-                self._tray_switch(ft.Switch(label="托盘", value=False,
+                self._tray_switch(ft.Switch(label=_("托盘"), value=False,
                                             scale=0.85,
                                             on_change=self._toggle_tray)),
             ], spacing=8),
@@ -270,12 +391,12 @@ class App:
                     border_radius=ft.BorderRadius.all(10),
                     content=ft.Row([
                         ft.Icon(ft.Icons.TERMINAL, size=16, color=C_DIM),
-                        ft.Text("运行日志", size=12, color=C_DIM),
+                        ft.Text(_("运行日志"), size=12, color=C_DIM),
                         ft.Container(expand=True),
-                        ft.Text("显示", size=11, color=C_DIM),
+                        ft.Text(_("显示"), size=11, color=C_DIM),
                         ft.Switch(value=True, scale=0.7,
                                   on_change=self._toggle_log_visible),
-                        self._txt_btn("导出日志", self._export_log, 86),
+                        self._txt_btn(_("导出日志"), self._export_log, 86),
                     ], spacing=6),
                 ),
                 self.log_stack,
@@ -286,7 +407,7 @@ class App:
         # 大主按钮: 一键全流程
         self.btn_launch = ft.FilledButton(
             content=ft.Row([ft.Icon(ft.Icons.PLAY_ARROW, size=22),
-                            ft.Text("启动游戏", size=17, weight=ft.FontWeight.BOLD)],
+                            ft.Text(_("启动游戏"), size=17, weight=ft.FontWeight.BOLD)],
                            alignment=ft.MainAxisAlignment.CENTER, spacing=8),
             height=48, style=ft.ButtonStyle(
                 bgcolor=C_ACCENT, color="#ffffff",
@@ -311,14 +432,14 @@ class App:
             self.task_buttons.append(b)
             return b
 
-        self.btn_stop = small("停止", self._stop, ft.Icons.STOP, danger=True)
+        self.btn_stop = small(_("停止"), self._stop, ft.Icons.STOP, danger=True)
 
         # 游戏路径区（含 Task 2 的「选择游戏路径」按钮）
         # 注意：不能加 expand —— 那是纵向弹性，会把按钮撑成大块；
         # 直接作为列子项它天然横向撑满整行。
         self.btn_choose_path = ft.FilledTonalButton(
             content=ft.Row([ft.Icon(ft.Icons.FOLDER_OPEN, size=16),
-                            ft.Text("选择游戏路径", size=13)],
+                            ft.Text(_("选择游戏路径"), size=13)],
                            alignment=ft.MainAxisAlignment.CENTER, spacing=5),
             height=36, style=ft.ButtonStyle(
                 bgcolor="#12233f", color="#8ab4ff",
@@ -346,7 +467,7 @@ class App:
             alignment=ft.Alignment.CENTER,
             content=ft.Column([
                 ft.Icon(ft.Icons.QR_CODE_2, size=64, color="#2a2e38"),
-                ft.Text("登录二维码\n显示在这里", size=12, color=C_DIM,
+                ft.Text(_("登录二维码\n显示在这里"), size=12, color=C_DIM,
                         text_align=ft.TextAlign.CENTER),
             ], horizontal_alignment=ft.CrossAxisAlignment.CENTER, spacing=6),
         )
@@ -356,9 +477,9 @@ class App:
             padding=8, expand=True,
             content=ft.Column([
                 ft.Row([
-                    ft.Text("扫码登录", size=12, color=C_DIM),
+                    ft.Text(_("扫码登录"), size=12, color=C_DIM),
                     ft.Container(expand=True),
-                    ft.Text("显示", size=11, color=C_DIM),
+                    ft.Text(_("显示"), size=11, color=C_DIM),
                     ft.Switch(value=True, scale=0.7,
                               on_change=self._toggle_qr_visible),
                 ]),
@@ -368,7 +489,7 @@ class App:
                                      alignment=ft.Alignment.CENTER),
                     expand=True,
                 ),
-                ft.Text("点击二维码打开本地png", size=11, color=C_DIM,
+                ft.Text(_("点击二维码打开本地png"), size=11, color=C_DIM,
                         text_align=ft.TextAlign.CENTER),
             ], spacing=6,
                 horizontal_alignment=ft.CrossAxisAlignment.CENTER),
@@ -390,18 +511,18 @@ class App:
             padding=ft.Padding.only(left=6),
             content=ft.Column([
                 self.btn_launch,
-                ft.Row([small("续期", lambda e: self._run_task(self._task_renew),
+                ft.Row([small(_("续期"), lambda e: self._run_task(self._task_renew),
                               ft.Icons.AUTORENEW),
                         self.btn_stop], spacing=8),
-                ft.Row([small("获取离线信息",
+                ft.Row([small(_("获取离线信息"),
                               lambda e: self._run_task(self._task_collect),
                               ft.Icons.SIM_CARD_DOWNLOAD),
-                        small("清空离线信息", self._confirm_reset,
+                        small(_("清空离线信息"), self._confirm_reset,
                               ft.Icons.DELETE_SWEEP)], spacing=8),
-                ft.Row([small("扫码登录",
+                ft.Row([small(_("扫码登录"),
                               lambda e: self._run_task(self._task_qrlogin),
                               ft.Icons.QR_CODE),
-                        small("账号密码登录",
+                        small(_("账号密码登录"),
                               lambda e: self._run_task(self._task_pwdlogin),
                               ft.Icons.PERSON)], spacing=8),
                 self.btn_choose_path,
@@ -413,12 +534,12 @@ class App:
         # ---- 状态栏 ----
         self.status_dot = ft.Container(width=8, height=8, border_radius=4,
                                        bgcolor=C_DIM)
-        self.status_text = ft.Text("状态: 就绪", size=12.5, color=C_FG,
+        self.status_text = ft.Text(_("状态: 就绪"), size=12.5, color=C_FG,
                                    expand=True, max_lines=1,
                                    overflow=ft.TextOverflow.ELLIPSIS)
         self.btn_net = ft.TextButton(
             content=ft.Row([ft.Icon(ft.Icons.LAN, size=15),
-                            ft.Text("网络: —", size=12)],
+                            ft.Text(_("网络: —"), size=12)],
                            spacing=5, tight=True),
             height=32, on_click=self._open_network,
             style=ft.ButtonStyle(color=C_FG),
@@ -447,8 +568,41 @@ class App:
         self._refresh_path_display()
         self._apply_qr_size(p.width or 1180, p.height or 720)   # 初始图区尺寸
         # 配置里预置了托盘时：仍要显式确认一次才真正启用（决不默认生效）
-        if cl._cfg_bool("gui", "tray_enabled", default=False):
+        if first and cl._cfg_bool("gui", "tray_enabled", default=False):
             p.run_task(self._tray_enable_flow)
+
+    # ---- 界面语言切换（就地重建界面，日志与任务状态保留） ----
+    def _switch_language(self, e=None):
+        if self._busy.is_set():
+            self.log_line(_("[!] 已有任务在运行, 请先停止"))
+            return
+        new = "zh" if i18n.is_en() else "en"
+        i18n.set_language(new)
+        try:
+            cl.save_gui_setting("language", new)
+        except Exception as exc:
+            self.log_line(_("[x] 写入 config.json 失败：%s") % exc)
+        old_logs = [c.value for c in self.log_view.controls]
+        p = self.page
+        # 启动动画挂在旧日志区上，随旧控件一起丢弃（下次点击启动时懒创建）
+        self._video = None
+        self._qr_size = None
+        self._last_route_label = None
+        p.controls.clear()
+        p.title = _("ChaosZeroNightmareLauncher-Lite 卡厄思梦境极简启动器")
+        self._build_ui(first=False)
+        self.log_view.controls.extend(self._log_text(v) for v in old_logs)
+        p.update()
+        self.tray_switch.value = self._tray is not None
+        self.tray_switch.update()
+        self._update_launch_btn()
+        self._set_buttons(self._busy.is_set())
+        self._refresh_qr()
+        self._report_route()
+        self.log_line("[*] 界面语言已切换为英文" if new == "en"
+                      else "[*] 界面语言已切换为中文")
+        self.set_status(_("状态: 游戏运行中 (管道保活中)") if self._in_game
+                        else _("状态: 语言已切换"))
 
     # ---- 小控件工厂 ----
     def _tray_switch(self, switch):
@@ -509,12 +663,12 @@ class App:
                 if in_game != self._in_game:
                     self._in_game = in_game
                     if in_game:
-                        self.log_line("[+] 检测到游戏管道会话 —— 游戏运行中")
-                        self.set_status("状态: 游戏运行中 (管道保活中)")
+                        self.log_line(_("[+] 检测到游戏管道会话 —— 游戏运行中"))
+                        self.set_status(_("状态: 游戏运行中 (管道保活中)"))
                     else:
-                        self.log_line("[*] 游戏管道会话结束")
+                        self.log_line(_("[*] 游戏管道会话结束"))
                         if not self._busy.is_set():
-                            self.set_status("状态: 就绪")
+                            self.set_status(_("状态: 就绪"))
                     self._update_launch_btn()
 
                 self._drain_tray()        # ★ 托盘意图只入队，这里执行
@@ -527,7 +681,7 @@ class App:
                     self._report_route(quiet=True)
             except Exception as e:
                 try:
-                    self.log_line("[x] 内部泵异常（已恢复）：%s" % e)
+                    self.log_line(_("[x] 内部泵异常（已恢复）：%s") % e)
                 except Exception:
                     pass
             await asyncio.sleep(0.1)
@@ -536,20 +690,23 @@ class App:
     def _append_logs(self, lines):
         controls = self.log_view.controls
         for ln in lines:
-            tag = pick_tag(ln)
-            controls.append(ft.Text(ln, size=12.5, font_family="Consolas",
-                                    color=TAG_COLOR.get(tag, C_FG)))
+            controls.append(self._log_text(ln))
         # 日志限长：超过上限裁掉最旧的，防止列表无限增长越跑越卡。
         # 裁剪只与追加同拍发生，auto_scroll 随即滚底，不会看到跳变。
         limit = max(200, cl._cfg_int("gui", "ui_max_log_lines", default=2000))
         if len(controls) > limit:
             del controls[:int(len(controls) - limit * 0.75)]
 
+    def _log_text(self, ln):
+        return ft.Text(ln, size=12.5, font_family="Consolas",
+                       font_family_fallback=[self._font_family],
+                       color=TAG_COLOR.get(pick_tag(ln), C_FG))
+
     def log_line(self, msg: str):
-        self.q.put(("log", msg))
+        self.q.put(("log", tr_line(msg)))
 
     def set_status(self, text: str):
-        self.q.put(("status", text))
+        self.q.put(("status", tr_line(text)))
 
     def _apply_status(self, text):
         self.status_text.value = text
@@ -562,7 +719,7 @@ class App:
             self._tray.set_tip("CZN Launcher Lite —— %s" % text)
 
     def _on_page_error(self, e):
-        self.log_line("[x] 界面异常: %s" % (getattr(e, "data", e)))
+        self.log_line(_("[x] 界面异常: %s") % (getattr(e, "data", e)))
 
     # ---- 按钮态 ----
     def _set_buttons(self, running: bool):
@@ -583,14 +740,14 @@ class App:
             self.btn_launch.style.bgcolor = C_GAME
             self.btn_launch.content.controls = [
                 ft.Icon(ft.Icons.SMART_TOY, size=20, color=C_DIM),
-                ft.Text("游戏运行中", size=16, weight=ft.FontWeight.BOLD,
+                ft.Text(_("游戏运行中"), size=16, weight=ft.FontWeight.BOLD,
                         color=C_DIM)]
             self.btn_launch.disabled = True
         else:
             self.btn_launch.style.bgcolor = C_ACCENT
             self.btn_launch.content.controls = [
                 ft.Icon(ft.Icons.PLAY_ARROW, size=22, color="#ffffff"),
-                ft.Text("启动游戏", size=17, weight=ft.FontWeight.BOLD,
+                ft.Text(_("启动游戏"), size=17, weight=ft.FontWeight.BOLD,
                         color="#ffffff")]
             self.btn_launch.disabled = self._busy.is_set()
         self.btn_launch.update()
@@ -608,18 +765,23 @@ class App:
 
     # ================= 欢迎语 =================
     def _welcome(self):
-        self.log_line("[*] czn-lite GUI 就绪 (Flet)")
+        self.log_line(_("[*] czn-lite GUI 就绪 (Flet)"))
         self.log_line("[dbg] config      : %s"
                       % (cl._CONFIG_FILE if cl._CONFIG_FILE.exists()
-                         else "(仅内置默认值)"))
+                         else _("(仅内置默认值)")))
         for _n in cl.CONFIG_NOTES:
-            self.log_line("[!] 配置: %s" % _n)
+            self.log_line(_("[!] 配置: %s") % tr_line(_n))
+        if self._font_note:
+            self.log_line(_("[dbg] 界面字体: %s") % self._font_note)
+        elif _is_wine():
+            self.log_line(_("[!] 未找到可用的中文字体，中文可能显示为方块/缺字；"
+                            "可安装 Noto Sans CJK，或把字体文件放到 assets/fonts/ 下"))
         self.log_line("[dbg]   install_root: %s"
-                      % (cl.INSTALL_ROOT or "未配置 —— 点『获取离线信息』自动探测"
-                         "或点『选择游戏路径』手动指定"))
-        self.log_line("[dbg] state.json : %s (凭据 + 设备信息; 删除它 = 退出登录)"
+                      % (cl.INSTALL_ROOT or _("未配置 —— 点『获取离线信息』自动探测"
+                         "或点『选择游戏路径』手动指定")))
+        self.log_line(_("[dbg] state.json : %s (凭据 + 设备信息; 删除它 = 退出登录)")
                       % cl.STATE_FILE)
-        self.log_line("[dbg] 提示: 启动游戏 = 静默续期/扫码 → 兑换384 → 管道 → 拉起, 一键全流程")
+        self.log_line(_("[dbg] 提示: 启动游戏 = 静默续期/扫码 → 兑换384 → 管道 → 拉起, 一键全流程"))
         self._report_route()
 
     # ================= 结构化事件上屏 =================
@@ -629,7 +791,7 @@ class App:
         界面日志固定为最细粒度：所有事件、所有字段（含请求头与请求体）全部明文上屏。
         """
         for line in cl.render_ui(ev):
-            self.log_line(line)
+            self.q.put(("log", i18n.tr_event_line(line)))
 
     # ================= 网络路径指示 =================
     def _report_route(self, quiet=False):
@@ -642,31 +804,31 @@ class App:
         try:
             route = cl.resolve_route("https://s-api.onstove.com/")
         except Exception as e:
-            self.log_line("[!] 网络路径解析失败：%s" % e)
-            self.btn_net.content.controls[1].value = "网络: 解析失败"
+            self.log_line(_("[!] 网络路径解析失败：%s") % e)
+            self.btn_net.content.controls[1].value = _("网络: 解析失败")
             self.btn_net.update()
             return
-        target = route.proxies.get("all") or "直连"
+        target = route.proxies.get("all") or _("直连")
         if len(target) > 34:
             target = target[:31] + "…"
-        label = "网络: %s" % target
+        label = _("网络: %s") % target
         if quiet and label == getattr(self, "_last_route_label", None):
             return                          # 判定没变，不刷
         if quiet:
-            self.log_line("[*] 网络路径变化: %s（%s）" % (label, route.source))
+            self.log_line(_("[*] 网络路径变化: %s（%s）") % (label, route.source))
         elif route.detail:
-            self.log_line("[*] 网络路径: %s → %s" % (route.source, route.detail))
+            self.log_line(_("[*] 网络路径: %s → %s") % (route.source, route.detail))
         self._last_route_label = label
         self.btn_net.content.controls[1].value = label
         self.btn_net.update()
 
     # ================= 游戏路径显示 =================
     def _refresh_path_display(self):
-        root = cl.INSTALL_ROOT or "未配置（获取离线信息 / 选择游戏路径）"
+        root = cl.INSTALL_ROOT or _("未配置（获取离线信息 / 选择游戏路径）")
         ok, detail = cl.game_exe_probe(cl.INSTALL_ROOT)
         exe_name = cl.game_exe_name()
-        mark = ("✓ %s 存在" % exe_name) if ok else (
-            ("✗ %s 缺失" % exe_name) if cl.INSTALL_ROOT else "")
+        mark = (_("✓ %s 存在") % exe_name) if ok else (
+            (_("✗ %s 缺失") % exe_name) if cl.INSTALL_ROOT else "")
         self.path_text.value = "%s\n%s" % (root, mark) if mark else root
         self.path_text.color = C_FG if ok else C_DIM
         self.path_text.update()
@@ -677,7 +839,7 @@ class App:
         try:
             self.page.show_dialog(dlg)
         except RuntimeError as e:
-            self.log_line("[!] 对话框打开失败（可能已有一个在开）：%s" % e)
+            self.log_line(_("[!] 对话框打开失败（可能已有一个在开）：%s") % e)
 
     async def _ui_confirm(self, title, text) -> bool:
         """模态确认框。★ 不绑定回车 —— 必须显式点「确定」。"""
@@ -695,8 +857,8 @@ class App:
             modal=True, title=ft.Text(title),
             content=ft.Container(ft.Text(text, size=13), width=430),
             actions=[
-                ft.TextButton("取消", on_click=lambda e: close(False)),
-                ft.FilledButton("确定", on_click=lambda e: close(True)),
+                ft.TextButton(_("取消"), on_click=lambda e: close(False)),
+                ft.FilledButton(_("确定"), on_click=lambda e: close(True)),
             ],
             actions_alignment=ft.MainAxisAlignment.END,
         )
@@ -710,9 +872,9 @@ class App:
     async def _ui_credentials(self):
         """账号密码输入框，返回 (user_id, password) 或 None。"""
         fut = self.page.loop.create_future()
-        e_uid = ft.TextField(label="STOVE 账号（邮箱）", width=380,
+        e_uid = ft.TextField(label=_("STOVE 账号（邮箱）"), width=380,
                              autofocus=True)
-        e_pwd = ft.TextField(label="密码", width=380, password=True,
+        e_pwd = ft.TextField(label=_("密码"), width=380, password=True,
                              can_reveal_password=True)
 
         def resolve(v):
@@ -732,11 +894,11 @@ class App:
         e_uid.on_submit = lambda e: e_pwd.focus()
         e_pwd.on_submit = lambda e: ok()
         dlg = ft.AlertDialog(
-            modal=True, title=ft.Text("账号密码登录"),
+            modal=True, title=ft.Text(_("账号密码登录")),
             content=ft.Column([e_uid, e_pwd], spacing=10, tight=True),
             actions=[
-                ft.TextButton("取消", on_click=lambda e: close(None)),
-                ft.FilledButton("登录", on_click=ok),
+                ft.TextButton(_("取消"), on_click=lambda e: close(None)),
+                ft.FilledButton(_("登录"), on_click=ok),
             ],
             actions_alignment=ft.MainAxisAlignment.END,
         )
@@ -770,10 +932,10 @@ class App:
             m_img = _pil_from_bytes(step.m_bytes)
             p_img = _pil_from_bytes(step.p_bytes) if step.p_bytes else None
         except Exception as e:
-            self.log_line("[x] 验证码图片解码失败: %s" % e)
+            self.log_line(_("[x] 验证码图片解码失败: %s") % e)
             return None
         if m_img is None:
-            self.log_line("[x] 缺少场景图 m_url，无法显示")
+            self.log_line(_("[x] 缺少场景图 m_url，无法显示"))
             return None
 
         # ---- 展示尺寸：素材很小（178~244px），放大 1.6~3.0 倍 ----
@@ -786,20 +948,20 @@ class App:
         disp_w, disp_h = int(m_img.width * scale), int(m_img.height * scale)
 
         if step.type == "click":
-            tip = ("在左侧场景图里，按从左向右的顺序依次点击所有与右侧「目标形状」"
+            tip = (_("在左侧场景图里，按从左向右的顺序依次点击所有与右侧「目标形状」"
                    "相同的图案（可点多个，但不要多选和漏选，请注意顺序；"
-                   "点错了按「重来」）")
+                   "点错了按「重来」）"))
             points: list[tuple[int, int]] = []
             markers = ft.Stack(width=disp_w, height=disp_h)
-            state = ft.Text("已点 0 个（点错了按「重来」）", size=12, color=C_DIM)
+            state = ft.Text(_("已点 0 个（点错了按「重来」）"), size=12, color=C_DIM)
         elif step.type == "rotate":
-            tip = ("拖动下方滑杆（或直接在图上按住左右拖动），把中间圆图转到与背景"
-                   "对齐；对齐后点「提交」")
+            tip = (_("拖动下方滑杆（或直接在图上按住左右拖动），把中间圆图转到与背景"
+                   "对齐；对齐后点「提交」"))
             angle = [0]
-            state = ft.Text("当前角度 0°", size=20, weight=ft.FontWeight.BOLD,
+            state = ft.Text(_("当前角度 0°"), size=20, weight=ft.FontWeight.BOLD,
                             color=C_OK)
         else:
-            self.log_line("[x] 未知验证码类型：%s" % step.type)
+            self.log_line(_("[x] 未知验证码类型：%s") % step.type)
             return None
 
         stage_img = ft.Image(src=_pil_to_png(m_img), width=disp_w,
@@ -839,7 +1001,7 @@ class App:
                                     weight=ft.FontWeight.BOLD),
                 ))
             markers.update()
-            state.value = "已点 %d 个（点错了按「重来」）" % len(points)
+            state.value = _("已点 %d 个（点错了按「重来」）") % len(points)
             state.update()
 
         def on_tap(e: ft.TapEvent):
@@ -879,7 +1041,7 @@ class App:
             else:
                 bg.paste(pv, (0, 0))
             side_controls += [
-                ft.Text("目标形状", size=12, color=C_DIM),
+                ft.Text(_("目标形状"), size=12, color=C_DIM),
                 ft.Image(src=_pil_to_png(bg), width=tgt_w, height=tgt_h),
             ]
         slider = None
@@ -888,10 +1050,10 @@ class App:
             slider = ft.Slider(min=0, max=359, divisions=359, value=0,
                                width=248, label="{value}°")
             side_controls += [
-                ft.Text("角度", size=12, color=C_DIM),
+                ft.Text(_("角度"), size=12, color=C_DIM),
                 state,
                 slider,
-                ft.Text("也可以直接在左侧图上按住拖动旋转", size=11, color=C_DIM),
+                ft.Text(_("也可以直接在左侧图上按住拖动旋转"), size=11, color=C_DIM),
             ]
         else:
             side_controls += [state]
@@ -905,7 +1067,7 @@ class App:
             if slider is not None and int(slider.value or 0) != angle[0]:
                 slider.value = angle[0]
                 slider.update()
-            state.value = "当前角度 %d°" % angle[0]
+            state.value = _("当前角度 %d°") % angle[0]
             state.update()
 
         def on_slider(e):
@@ -924,7 +1086,7 @@ class App:
         def submit(_e=None):
             if step.type == "click":
                 if not points:
-                    state.value = "至少点选一个位置"
+                    state.value = _("至少点选一个位置")
                     state.update()
                     return
                 close(encode_click(points))
@@ -933,7 +1095,7 @@ class App:
 
         dlg = ft.AlertDialog(
             modal=True,
-            title=ft.Text("验证码 — %s（第 %d/%d 步）"
+            title=ft.Text(_("验证码 — %s（第 %d/%d 步）")
                           % (step.type, step.current_step, step.total_steps),
                           size=15),
             content=ft.Container(
@@ -947,12 +1109,12 @@ class App:
                 ], spacing=10, tight=True),
             ),
             actions=[
-                ft.TextButton("重来", width=88, height=40, on_click=reset),
+                ft.TextButton(_("重来"), width=88, height=40, on_click=reset),
                 ft.Container(width=12),
-                ft.TextButton("取消", width=88, height=40,
+                ft.TextButton(_("取消"), width=88, height=40,
                               on_click=lambda e: close(None)),
                 ft.Container(width=12),
-                ft.FilledButton("提交", width=132, height=40, on_click=submit),
+                ft.FilledButton(_("提交"), width=132, height=40, on_click=submit),
             ],
             actions_padding=ft.Padding.only(left=8, right=8, bottom=10),
             actions_alignment=ft.MainAxisAlignment.END,
@@ -970,14 +1132,14 @@ class App:
     async def _open_network(self, e=None):
         """网络设置：直连 / 系统代理 / 手动代理。写回 config.json 即时生效。"""
         cfg = cl.network_config()
-        e_url = ft.TextField(label="代理地址（手动模式用，如 http://127.0.0.1:7890 / "
-                                   "socks5://127.0.0.1:1080）",
+        e_url = ft.TextField(label=_("代理地址（手动模式用，如 http://127.0.0.1:7890 / "
+                                   "socks5://127.0.0.1:1080）"),
                              value=cfg["manual_url"], width=460)
-        e_byp = ft.TextField(label="绕过表（分号分隔，支持 * 通配；留空表示不绕过）",
+        e_byp = ft.TextField(label=_("绕过表（分号分隔，支持 * 通配；留空表示不绕过）"),
                              value=cfg["manual_bypass"], width=460)
-        e_user = ft.TextField(label="用户名", value=cfg["manual_username"],
+        e_user = ft.TextField(label=_("用户名"), value=cfg["manual_username"],
                               width=224)
-        e_pwd = ft.TextField(label="密码", value=cfg["manual_password"],
+        e_pwd = ft.TextField(label=_("密码"), value=cfg["manual_password"],
                              width=224, password=True, can_reveal_password=True)
 
         def radio(value, text):
@@ -987,40 +1149,40 @@ class App:
             value=cfg["mode"] if cfg["mode"] in ("direct", "system", "manual")
             else "direct",
             content=ft.Column([
-                radio("direct", "直连（默认；显式锁定，忽略系统代理与环境变量）"),
-                radio("system", "跟随系统代理（WinINET / PAC / WPAD）"),
-                radio("manual", "手动指定代理"),
+                radio("direct", _("直连（默认；显式锁定，忽略系统代理与环境变量）")),
+                radio("system", _("跟随系统代理（WinINET / PAC / WPAD）")),
+                radio("manual", _("手动指定代理")),
             ], spacing=4, tight=True),
         )
 
         def save(_e=None):
             mode = group.value or "direct"
             if mode == "manual" and not (e_url.value or "").strip():
-                self.log_line("[!] 手动模式需要填代理地址 —— 已按直连处理")
+                self.log_line(_("[!] 手动模式需要填代理地址 —— 已按直连处理"))
             cl.save_network_config(mode=mode, manual_url=(e_url.value or "").strip(),
                                    manual_username=(e_user.value or "").strip(),
                                    manual_password=e_pwd.value or "",
                                    manual_bypass=(e_byp.value or "").strip())
-            self.log_line("[*] 网络设置已保存并即时生效")
+            self.log_line(_("[*] 网络设置已保存并即时生效"))
             self._report_route()
             self.page.pop_dialog()
 
         dlg = ft.AlertDialog(
-            modal=True, title=ft.Text("网络设置"),
+            modal=True, title=ft.Text(_("网络设置")),
             content=ft.Container(
                 width=500,
                 content=ft.Column([
-                    ft.Text("网络路径", size=13, weight=ft.FontWeight.BOLD),
+                    ft.Text(_("网络路径"), size=13, weight=ft.FontWeight.BOLD),
                     group,
                     e_url, e_byp,
                     ft.Row([e_user, e_pwd], spacing=10),
-                    ft.Text("代理账号/密码（可选，仅手动模式；明文存于 config.json）",
+                    ft.Text(_("代理账号/密码（可选，仅手动模式；明文存于 config.json）"),
                             size=11, color=C_DIM),
                 ], spacing=8, tight=True, scroll=ft.ScrollMode.AUTO, height=330),
             ),
             actions=[
-                ft.TextButton("取消", on_click=lambda e: self.page.pop_dialog()),
-                ft.FilledButton("保存", on_click=save),
+                ft.TextButton(_("取消"), on_click=lambda e: self.page.pop_dialog()),
+                ft.FilledButton(_("保存"), on_click=save),
             ],
             actions_alignment=ft.MainAxisAlignment.END,
         )
@@ -1030,52 +1192,56 @@ class App:
     def _open_github(self, e=None):
         url = (cl._cfg("gui", "github_url", default="") or "").strip()
         if not url:
-            self.log_line("[!] GitHub 地址未配置 —— config.json → gui.github_url")
-            self.set_status("状态: GitHub 地址未配置")
+            self.log_line(_("[!] GitHub 地址未配置 —— config.json → gui.github_url"))
+            self.set_status(_("状态: GitHub 地址未配置"))
             return
-        self.log_line("[*] 打开 GitHub: %s" % url)
+        self.log_line(_("[*] 打开 GitHub: %s") % url)
         import webbrowser
         webbrowser.open(url)
-        self.set_status("状态: 已打开 GitHub")
+        self.set_status(_("状态: 已打开 GitHub"))
 
     async def _open_help(self, e=None):
         """使用说明: 内容 = config.json gui.help_text; 未配置给占位说明。"""
-        text = (cl._cfg("gui", "help_text", default="") or "").strip()
+        if i18n.is_en():
+            text = (cl._cfg("gui", "help_text_en", default="")
+                    or i18n.DEFAULT_HELP_EN).strip()
+        else:
+            text = (cl._cfg("gui", "help_text", default="") or "").strip()
         if not text:
-            text = ("使用说明待配置。\n\n"
+            text = (_("使用说明待配置。\n\n"
                     "在 config.json 的 \"gui\": { \"help_text\": \"...\" } 里填入\n"
-                    "纯文本内容(支持多行), 保存后重新打开本窗口即可。")
+                    "纯文本内容(支持多行), 保存后重新打开本窗口即可。"))
         dlg = ft.AlertDialog(
-            title=ft.Text("使用说明"),
+            title=ft.Text(_("使用说明")),
             content=ft.Container(
                 width=620, height=440,
                 content=ft.Column([ft.Text(text, size=13, selectable=True)],
                                   scroll=ft.ScrollMode.AUTO, tight=False),
             ),
-            actions=[ft.FilledButton("关闭", on_click=lambda e: self.page.pop_dialog())],
+            actions=[ft.FilledButton(_("关闭"), on_click=lambda e: self.page.pop_dialog())],
         )
         self._show_dialog(dlg)
 
     # ================= 任务编排（真逻辑, worker 线程） =================
     def _run_task(self, fn):
         if self._busy.is_set():
-            self.log_line("[!] 已有任务在运行, 请先停止")
+            self.log_line(_("[!] 已有任务在运行, 请先停止"))
             return
         self._busy.set()
         self._cancel.clear()
         self._set_buttons(running=True)
-        self.set_status("状态: 运行中…")
+        self.set_status(_("状态: 运行中…"))
 
         def wrap():
             try:
                 with contextlib.redirect_stdout(_LineWriter(self.log_line)):
                     fn()
             except AssertionError as e:
-                self.log_line("[x] 任务断言失败: %s" % e)
-                self.set_status("状态: 任务失败")
+                self.log_line(_("[x] 任务断言失败: %s") % e)
+                self.set_status(_("状态: 任务失败"))
             except Exception as e:
-                self.log_line("[x] 任务异常：%s" % e)
-                self.set_status("状态: 任务异常")
+                self.log_line(_("[x] 任务异常：%s") % e)
+                self.set_status(_("状态: 任务异常"))
             finally:
                 self._busy.clear()
                 self.q.put(("btns", False))        # 经队列回 UI 线程改按钮
@@ -1085,8 +1251,8 @@ class App:
     def _stop(self, e=None):
         # 管道服务常驻复用，停止任务时不销毁它（下次启动直接复用）
         self._cancel.set()
-        self.log_line("[*] 已请求停止 (已拉起的游戏进程不受影响)")
-        self.set_status("状态: 已请求停止")
+        self.log_line(_("[*] 已请求停止 (已拉起的游戏进程不受影响)"))
+        self.set_status(_("状态: 已请求停止"))
 
     # ---- 前置条件检查 (三种登录任务共用; 全部打印到日志) ----
     def _precondition_report(self) -> dict:
@@ -1098,17 +1264,17 @@ class App:
                 _st = json.loads(cl.STATE_FILE.read_text(encoding="utf-8"))
                 has_rt = bool(_st.get("launcher_refresh"))
             except Exception as e:
-                self.log_line("[dbg]   state.json 读取失败: %s" % e)
+                self.log_line(_("[dbg]   state.json 读取失败: %s") % e)
         exe_ok = cl.game_exe_probe(cl.INSTALL_ROOT)[0]
-        self.log_line("[*] 前置条件检查:")
-        self.log_line("[dbg]   state.json    : %s" % ("存在" if st_ok else "缺失"))
-        self.log_line("[dbg]   refresh_token : %s" % ("有" if has_rt else "无"))
-        self.log_line("[dbg]   install_root  : %s" % (cl.INSTALL_ROOT or "未配置(先获取离线信息)"))
+        self.log_line(_("[*] 前置条件检查:"))
+        self.log_line("[dbg]   state.json    : %s" % (_("存在") if st_ok else _("缺失")))
+        self.log_line("[dbg]   refresh_token : %s" % (_("有") if has_rt else _("无")))
+        self.log_line("[dbg]   install_root  : %s" % (cl.INSTALL_ROOT or _("未配置(先获取离线信息)")))
         self.log_line("[dbg]   %s : %s" % (cl.game_exe_name(),
-                                           "存在 ✓" if exe_ok else "缺失 ✗"))
+                                           _("存在 ✓") if exe_ok else _("缺失 ✗")))
         if cl.NET_PREFLIGHT:
             ok, detail = cl.preflight()
-            self.log_line("[%s] 网络预检: %s" % ("+" if ok else "!", detail))
+            self.log_line(_("[%s] 网络预检: %s") % ("+" if ok else "!", detail))
         return {"state": st_ok, "refresh": has_rt, "game_exe": exe_ok}
 
     # ---- 任务 1: 续期 (仅续期: 必须已有本地凭据, 与扫码登录职责分离) ----
@@ -1116,29 +1282,29 @@ class App:
         cl.set_stage("静默续期")
         pre = self._precondition_report()
         if not (pre["state"] and pre["refresh"]):
-            self.log_line("[x] 无本地凭据 —— 续期无从谈起, 请点『扫码登录』完成首次登录")
-            self.set_status("状态: 无凭据, 请扫码登录")
+            self.log_line(_("[x] 无本地凭据 —— 续期无从谈起, 请点『扫码登录』完成首次登录"))
+            self.set_status(_("状态: 无凭据, 请扫码登录"))
             return
-        self.set_status("状态: 静默续期中…")
+        self.set_status(_("状态: 静默续期中…"))
         auth = cl.StoveAuth()
         if auth.load():
-            self.log_line("[+] 静默续期成功 (新凭据已写回 state.json)")
-            self.set_status("状态: 已续期")
+            self.log_line(_("[+] 静默续期成功 (新凭据已写回 state.json)"))
+            self.set_status(_("状态: 已续期"))
         else:
-            self.log_line("[x] 续期失败 —— 凭据已失效"
-                          "(官方启动器在别处登录过 / 放置过久)。请点『扫码登录』重新登录")
-            self.set_status("状态: 续期失败, 请扫码登录")
+            self.log_line(_("[x] 续期失败 —— 凭据已失效"
+                          "(官方启动器在别处登录过 / 放置过久)。请点『扫码登录』重新登录"))
+            self.set_status(_("状态: 续期失败, 请扫码登录"))
 
     # ---- 任务 2: 扫码登录 (申请二维码 → 即时显示 → 轮询自动登录) ----
     def _task_qrlogin(self):
         cl.set_stage("扫码登录")
-        self.log_line("[*] 扫码登录: 全新登录, 不依赖本地凭据 (凭据失效时也用它)")
-        self.set_status("状态: 申请二维码…")
+        self.log_line(_("[*] 扫码登录: 全新登录, 不依赖本地凭据 (凭据失效时也用它)"))
+        self.set_status(_("状态: 申请二维码…"))
         auth = cl.StoveAuth()
         qr = auth.qr_create()
         self._write_qr(qr)               # 面板经 mtime 监视即时上屏
         sess = qr["session"]
-        self.log_line("[*] 请用手机 STOVE App 扫码 (二维码已在右侧显示)")
+        self.log_line(_("[*] 请用手机 STOVE App 扫码 (二维码已在右侧显示)"))
         while not self._cancel.is_set():
             time.sleep(2)
             st = auth.qr_status(sess)
@@ -1147,36 +1313,36 @@ class App:
                 auth.signin_qr(sess)
                 break
             if status in ("expired", "close"):
-                self.log_line("[-] 二维码 %s — 重新生成" % status)
+                self.log_line(_("[-] 二维码 %s — 重新生成") % status)
                 qr = auth.qr_create()
                 self._write_qr(qr)
                 sess = qr["session"]
         if self._cancel.is_set():
             self._unlink_qr()
-            self.log_line("[*] 扫码已取消")
-            self.set_status("状态: 已取消")
+            self.log_line(_("[*] 扫码已取消"))
+            self.set_status(_("状态: 已取消"))
             return
         auth.save()
         self._unlink_qr()
-        self.log_line("[+] 扫码登录成功 member_no=%s guid=%s(启动器级) nickname=%s"
+        self.log_line(_("[+] 扫码登录成功 member_no=%s guid=%s(启动器级) nickname=%s")
                       % (auth.member_no, auth.guid, auth.nickname))
-        self.set_status("状态: 已登录 (扫码)")
+        self.set_status(_("状态: 已登录 (扫码)"))
 
     # ---- 任务 2b: 账号密码登录 ----
     # 验证码无法自动解（click 点选 + rotate 旋转，都是 CV 任务），
     # 因此弹交互窗口由用户作答；协议细节见 captcha.py。
     def _task_pwdlogin(self):
         cl.set_stage("账号密码登录")
-        self.log_line("[*] 账号密码登录（provider_cd=SO）")
+        self.log_line(_("[*] 账号密码登录（provider_cd=SO）"))
         creds = self._credentials_sync()
         if not creds:
-            self.log_line("[*] 已取消")
-            self.set_status("状态: 就绪")
+            self.log_line(_("[*] 已取消"))
+            self.set_status(_("状态: 就绪"))
             return
         uid, pwd = creds
 
         auth = cl.StoveAuth()
-        self.set_status("状态: 账号密码登录中…")
+        self.set_status(_("状态: 账号密码登录中…"))
         data = auth.signin_password(uid, pwd)
         code = data.get("code")
 
@@ -1184,67 +1350,67 @@ class App:
             self._pwdlogin_done(auth)
             return
         if code != 49700:
-            self.log_line("[x] 登录失败 code=%s msg=%s"
+            self.log_line(_("[x] 登录失败 code=%s msg=%s")
                           % (code, data.get("message")))
-            self.set_status("状态: 登录失败")
+            self.set_status(_("状态: 登录失败"))
             return
 
         # ---- 49700：需要验证码 ----
-        self.log_line("[!] 服务端要求验证码（49700）—— 弹出验证码窗口")
-        self.set_status("状态: 等待验证码…")
+        self.log_line(_("[!] 服务端要求验证码（49700）—— 弹出验证码窗口"))
+        self.set_status(_("状态: 等待验证码…"))
         try:
             import captcha as cap
         except Exception as e:
-            self.log_line("[x] 验证码模块不可用: %s" % e)
-            self.set_status("状态: 验证码模块缺失")
+            self.log_line(_("[x] 验证码模块不可用: %s") % e)
+            self.set_status(_("状态: 验证码模块缺失"))
             return
 
         token = cap.solve_login_captcha(auth, ui_ask=self._show_captcha_1,
                                         on_event=self.log_line)
         if not token:
-            self.log_line("[x] 验证码未通过")
-            self.set_status("状态: 验证码未通过")
+            self.log_line(_("[x] 验证码未通过"))
+            self.set_status(_("状态: 验证码未通过"))
             return
 
-        self.log_line("[*] 拿到验证码 token（%d 字符），重试登录…" % len(token))
+        self.log_line(_("[*] 拿到验证码 token（%d 字符），重试登录…") % len(token))
         data2 = auth.signin_password(uid, pwd, captcha_token=token)
         code2 = data2.get("code")
         if code2 in (0, None):
             self._pwdlogin_done(auth)
             return
-        self.log_line("[x] 带验证码仍失败 code=%s msg=%s"
+        self.log_line(_("[x] 带验证码仍失败 code=%s msg=%s")
                       % (code2, data2.get("message")))
         if code2 == 49703:
             self.log_line("    code=49703 = captcha token is not valid")
-            self.log_line("    ⇒ token 未被接受：可能头名不对，或已过期/被消费")
-        self.set_status("状态: 登录失败")
+            self.log_line(_("    ⇒ token 未被接受：可能头名不对，或已过期/被消费"))
+        self.set_status(_("状态: 登录失败"))
 
     def _pwdlogin_done(self, auth):
         auth.save()
-        self.log_line("[+] 账号密码登录成功 member_no=%s guid=%s(启动器级) nickname=%s"
+        self.log_line(_("[+] 账号密码登录成功 member_no=%s guid=%s(启动器级) nickname=%s")
                       % (auth.member_no, auth.guid, auth.nickname))
-        self.log_line("[dbg] 凭据已写回 state.json")
-        self.set_status("状态: 已登录 (账密)")
+        self.log_line(_("[dbg] 凭据已写回 state.json"))
+        self.set_status(_("状态: 已登录 (账密)"))
 
     # ---- 任务 3: 启动游戏(全流程一键) ----
     def _task_launch(self):
         cl.set_stage("启动游戏")
         if self._in_game:
-            self.log_line("[!] 游戏会话进行中 —— 请先关闭游戏或点停止")
-            self.set_status("状态: 游戏已在大厅/运行中")
+            self.log_line(_("[!] 游戏会话进行中 —— 请先关闭游戏或点停止"))
+            self.set_status(_("状态: 游戏已在大厅/运行中"))
             return
         pre = self._precondition_report()
         if not pre["game_exe"]:
-            self.log_line("[x] 游戏安装路径/%s 缺失 —— 请先点『获取离线信息』探测, "
-                          "点『选择游戏路径』手动指定, 或改 config.json → game.install_root"
+            self.log_line(_("[x] 游戏安装路径/%s 缺失 —— 请先点『获取离线信息』探测, "
+                          "点『选择游戏路径』手动指定, 或改 config.json → game.install_root")
                           % cl.game_exe_name())
-            self.set_status("状态: %s 缺失" % cl.game_exe_name())
+            self.set_status(_("状态: %s 缺失") % cl.game_exe_name())
             return
         auth = cl.StoveAuth()
         if auth.load():
-            self.log_line("[+] 静默续期成功")
+            self.log_line(_("[+] 静默续期成功"))
         else:
-            self.set_status("状态: 等待手机扫码…")
+            self.set_status(_("状态: 等待手机扫码…"))
             qr = auth.qr_create()
             self._write_qr(qr)
             sess = qr["session"]
@@ -1256,29 +1422,29 @@ class App:
                     auth.signin_qr(sess)
                     break
                 if status in ("expired", "close"):
-                    self.log_line("[-] 二维码 %s — 重新生成" % status)
+                    self.log_line(_("[-] 二维码 %s — 重新生成") % status)
                     qr = auth.qr_create()
                     self._write_qr(qr)
                     sess = qr["session"]
             if self._cancel.is_set():
                 self._unlink_qr()
-                self.log_line("[*] 已取消")
-                self.set_status("状态: 已取消")
+                self.log_line(_("[*] 已取消"))
+                self.set_status(_("状态: 已取消"))
                 return
             auth.save()
             self._unlink_qr()
-            self.log_line("[+] 登录成功 member_no=%s guid=%s(启动器级) nickname=%s"
+            self.log_line(_("[+] 登录成功 member_no=%s guid=%s(启动器级) nickname=%s")
                           % (auth.member_no, auth.guid, auth.nickname))
         if self._cancel.is_set():
             return
 
         # 兑换游戏级 token (缺此步 = 41002)
-        self.set_status("状态: 兑换游戏级 token…")
+        self.set_status(_("状态: 兑换游戏级 token…"))
         gt = auth.game_token()
         if gt:
             auth.apply_game_token(gt)
         else:
-            self.log_line("[!] 兑换失败 — 继续, 游戏后端极可能 41002")
+            self.log_line(_("[!] 兑换失败 — 继续, 游戏后端极可能 41002"))
         if self._cancel.is_set():
             return
 
@@ -1290,13 +1456,13 @@ class App:
 
         required = cl.build_required_info(auth)
         cl.validate_required_info(required)
-        self.log_line("[*] REQUIRED_INFO 自检通过 (%d 字段) access len=%d"
+        self.log_line(_("[*] REQUIRED_INFO 自检通过 (%d 字段) access len=%d")
                       % (len(required), len(str(required["access_token"]))))
         env = cl.build_env(auth, {})
         if self._cancel.is_set():
             return
 
-        self.set_status("状态: 开启管道服务…")
+        self.set_status(_("状态: 开启管道服务…"))
         # ★ 管道服务常驻复用（整个 GUI 生命周期只有一个实例）:
         #   每次启动只更新本会话的 REQUIRED_INFO，不销毁重建。
         #   历史教训: 旧实例残留 → 新游戏连到旧会话数据 → LoadUserData 卡断线;
@@ -1307,27 +1473,27 @@ class App:
             self.srv.start()
         else:
             self.srv.info = required           # 同一实例，更新本会话数据
-        for _ in range(30):                    # ~3s, 与官方节奏一致; 可随时取消
+        for _tick in range(30):                    # ~3s, 与官方节奏一致; 可随时取消
             if self._cancel.is_set():
-                self.log_line("[*] 已取消 (管道保持监听)")
-                self.set_status("状态: 已取消")
+                self.log_line(_("[*] 已取消 (管道保持监听)"))
+                self.set_status(_("状态: 已取消"))
                 return
             time.sleep(0.1)
 
-        self.set_status("状态: 拉起游戏…")
+        self.set_status(_("状态: 拉起游戏…"))
         if cl.launch_game(env):
-            self.log_line("[+] 游戏已拉起 (直接启动主程序)")
-            self.log_line("[dbg] 成功判据: %%LOCALAPPDATA%%\\STOVEPCSDK3\\logs\\"
-                          "STOVE_CHAOSZERO\\BaseSDK_*.log 出现 Base_SetGameProfileCpp")
-            self.set_status("状态: 游戏运行中 (管道保活中)")
+            self.log_line(_("[+] 游戏已拉起 (直接启动主程序)"))
+            self.log_line(_("[dbg] 成功判据: %LOCALAPPDATA%\\STOVEPCSDK3\\logs\\"
+                          "STOVE_CHAOSZERO\\BaseSDK_*.log 出现 Base_SetGameProfileCpp"))
+            self.set_status(_("状态: 游戏运行中 (管道保活中)"))
         else:
-            self.log_line("[x] 启动失败")
-            self.set_status("状态: 启动失败")
+            self.log_line(_("[x] 启动失败"))
+            self.set_status(_("状态: 启动失败"))
 
     # ---- 任务 4: 获取离线信息 (零联网采集 → 实际写入 state.json) ----
     def _task_collect(self):
         cl.set_stage("获取离线信息")
-        self.set_status("状态: 采集离线信息 (零联网)…")
+        self.set_status(_("状态: 采集离线信息 (零联网)…"))
         info = cl.collect_local_info()
         # 读-改-写 state.json: 保留已有凭据(launcher_refresh 等), 合并采集值
         st = {}
@@ -1345,41 +1511,41 @@ class App:
         cl.STATE_FILE.parent.mkdir(parents=True, exist_ok=True)
         cl.STATE_FILE.write_text(json.dumps(st, ensure_ascii=False, indent=1),
                                  encoding="utf-8")
-        self.log_line("[+] 离线信息已写入 json: %s" % cl.STATE_FILE)
+        self.log_line(_("[+] 离线信息已写入 json: %s") % cl.STATE_FILE)
         for k, v in info.items():
             self.log_line("[dbg]   %s = %s" % (k, v))
         if "install_root_detected" in info and not info.get("game_exe_found"):
             # ★ 换设备自主适配: 探测到安装路径 → 写入 config.json 并即时生效
             root = info["install_root_detected"]
             if not root:
-                self.log_line("[x] 未能定位游戏目录 —— 请点『选择游戏路径』手动指定，"
+                self.log_line(_("[x] 未能定位游戏目录 —— 请点『选择游戏路径』手动指定，"
                               "或手动修改 config.json 的 game.install_root"
-                              "（填包含 bin 子目录的那一层）")
-                self.set_status("状态: 未找到游戏目录")
+                              "（填包含 bin 子目录的那一层）"))
+                self.set_status(_("状态: 未找到游戏目录"))
                 return
-            self.log_line("[*] 检测到安装路径: %s —— 写入 config.json" % root)
+            self.log_line(_("[*] 检测到安装路径: %s —— 写入 config.json") % root)
             try:
                 cl.set_install_root(root)
-                self.log_line("[+] 已写入并即时生效 (%s %s)"
+                self.log_line(_("[+] 已写入并即时生效 (%s %s)")
                               % (cl.game_exe_name(),
-                                 "存在" if os.path.exists(cl.GAME_EXE_PATH) else "仍缺失"))
+                                 _("存在") if os.path.exists(cl.GAME_EXE_PATH) else _("仍缺失")))
             except Exception as e:
-                self.log_line("[x] 写入 config.json 失败：%s" % e)
+                self.log_line(_("[x] 写入 config.json 失败：%s") % e)
         self.q.put(("path", None))
-        self.set_status("状态: 离线信息已写入 json (零联网)")
+        self.set_status(_("状态: 离线信息已写入 json (零联网)"))
 
     # ---- 任务 5: 清空离线信息 (恢复分发初始状态) ----
     async def _confirm_reset(self, e=None):
         """UI 线程弹确认框, 通过后才执行删除。"""
         ok = await self._ui_confirm(
-            "清空离线信息",
-            "将删除本地凭据(state.json)与运行时产物, 恢复到分发初始状态。\n"
-            "下次启动需重新扫码登录。确定继续?")
+            _("清空离线信息"),
+            _("将删除本地凭据(state.json)与运行时产物, 恢复到分发初始状态。\n"
+            "下次启动需重新扫码登录。确定继续?"))
         if ok:
             self._run_task(self._task_reset)
 
     def _task_reset(self):
-        self.set_status("状态: 清空离线信息…")
+        self.set_status(_("状态: 清空离线信息…"))
         removed = []
         # 1) 凭据(exe 同目录) + 旧版主目录遗留
         if cl.STATE_FILE.exists():
@@ -1391,21 +1557,21 @@ class App:
             removed.append(str(legacy))
         # 2) 配置侧: 本机动态键(install_root)置空回初始态, 常量键不动
         cl.clear_device_config()
-        removed.append(str(cl._CONFIG_FILE) + " (game.install_root → 空)")
+        removed.append(str(cl._CONFIG_FILE) + _(" (game.install_root → 空)"))
         # 3) 运行时产物
         for name in ("last_required_info.json", "last_env.json", "qr.png"):
             f = self._base_dir() / name
             if f.exists():
                 f.unlink()
                 removed.append(str(f))
-        self.log_line("[+] 已清除 %d 个本地文件, 恢复到分发初始状态:" % len(removed))
+        self.log_line(_("[+] 已清除 %d 个本地文件, 恢复到分发初始状态:") % len(removed))
         for r in removed:
             self.log_line("    - %s" % r)
-        self.log_line("[*] 下次启动将进入首次登录流程 (QR); "
-                      "install_root 已置空, 用『获取离线信息』重新探测安装路径")
+        self.log_line(_("[*] 下次启动将进入首次登录流程 (QR); "
+                      "install_root 已置空, 用『获取离线信息』重新探测安装路径"))
         self.q.put(("path", None))
         self.q.put(("qr", None))     # 立即刷新二维码面板（文件已删，显示占位）
-        self.set_status("状态: 已恢复初始状态")
+        self.set_status(_("状态: 已恢复初始状态"))
 
     # ---- 日志导出（导出的是「反馈日志」：结构化、全链路、已脱敏） ----
     def _export_log(self, e=None):
@@ -1415,12 +1581,12 @@ class App:
             try:
                 out = cl.export_report(self._base_dir())
             except Exception as exc:
-                self.log_line("[x] 导出反馈日志失败：%s" % exc)
-                self.set_status("状态: 导出失败")
+                self.log_line(_("[x] 导出反馈日志失败：%s") % exc)
+                self.set_status(_("状态: 导出失败"))
                 return
-            self.log_line("[+] 反馈日志已导出（已脱敏，可直接发送）: %s" % out)
-            self.log_line("[dbg] 界面日志为明文（含凭据），外发请用上面这个文件")
-            self.set_status("状态: 已导出反馈日志")
+            self.log_line(_("[+] 反馈日志已导出（已脱敏，可直接发送）: %s") % out)
+            self.log_line(_("[dbg] 界面日志为明文（含凭据），外发请用上面这个文件"))
+            self.set_status(_("状态: 已导出反馈日志"))
         self.page.run_thread(work)
 
     # ================= 启动动画（日志区背景，8 秒，纯装饰） =================
@@ -1438,8 +1604,8 @@ class App:
             if p.exists():
                 self._video_paths.append("/videos/" + name)   # assets 资源路径
         if not self._video_paths:
-            self.log_line("[!] 启动动画素材缺失（assets/videos/*.mp4），跳过")
-            raise RuntimeError("无启动动画素材")
+            self.log_line(_("[!] 启动动画素材缺失（assets/videos/*.mp4），跳过"))
+            raise RuntimeError(_("无启动动画素材"))
         self._video = flet_video.Video(
             playlist=[flet_video.VideoMedia(resource=self._video_paths[0])],
             # NONE=播一次停在末帧；SINGLE 在 media_kit 语义里是单曲循环，
@@ -1468,7 +1634,7 @@ class App:
         try:
             self._ensure_launch_video()
         except Exception as e:
-            self.log_line("[!] 启动动画不可用：%s" % e)
+            self.log_line(_("[!] 启动动画不可用：%s") % e)
             return
         self._video_token = getattr(self, "_video_token", 0) + 1
         token = self._video_token
@@ -1482,7 +1648,7 @@ class App:
             # media_kit 竞态：加载完成前调 play() 会被忽略（实测 is_playing
             # 恒 False）。等 duration 读到正值（媒体已加载）再播。
             duration_s = 8.0
-            for _ in range(50):                  # 最多等 5s
+            for _tick in range(50):                  # 最多等 5s
                 try:
                     d = await self._video_call("get_duration")
                     secs = int(getattr(d, "in_seconds", 0) or 0)
@@ -1500,7 +1666,7 @@ class App:
                 self._video.visible = False
                 self._video.update()
         except Exception as e:
-            self.log_line("[!] 启动动画播放失败：%s" % e)
+            self.log_line(_("[!] 启动动画播放失败：%s") % e)
 
     async def _on_launch_click(self, e=None):
         """「启动游戏」点击：动画协程与真实任务并行，互不阻塞。"""
@@ -1548,7 +1714,7 @@ class App:
             try:
                 img = p.read_bytes()
             except OSError as e:
-                self.log_line("[!] QR 读取失败: %s" % e)
+                self.log_line(_("[!] QR 读取失败: %s") % e)
         if img is not None:
             self.qr_image.src = img      # 字节变了必产生新补丁 → 强制重载
             self.qr_image.visible = True
@@ -1563,17 +1729,17 @@ class App:
         """★ 必须点击二维码才打开本地 png; 文件不存在仅提示, 不报错。"""
         p = self._qr_path()
         if p.exists():
-            self.log_line("[*] 打开本地二维码: %s" % p)
+            self.log_line(_("[*] 打开本地二维码: %s") % p)
             os.startfile(str(p))
         else:
-            self.log_line("[dbg] 本地暂无 qr.png (面板空白)")
+            self.log_line(_("[dbg] 本地暂无 qr.png (面板空白)"))
 
     def _write_qr(self, qr: dict):
         """worker 写入本地 png —— 面板经 mtime 监视即时上屏。"""
         img = base64.b64decode(qr["image"])
         p = self._qr_path()
         p.write_bytes(img)
-        self.log_line("[+] 二维码已生成: %s (%d bytes)" % (p, len(img)))
+        self.log_line(_("[+] 二维码已生成: %s (%d bytes)") % (p, len(img)))
 
     def _unlink_qr(self):
         """删除本地二维码。被看图软件等占用时重试; 仍失败**明说**, 不静默吞掉。"""
@@ -1588,8 +1754,8 @@ class App:
             except OSError as e:
                 last = e
                 time.sleep(0.2)
-        self.log_line("[!] 二维码文件未能删除(可能被看图软件占用, 关掉它再试): "
-                      "%s (%s)" % (p, last))
+        self.log_line(_("[!] 二维码文件未能删除(可能被看图软件占用, 关掉它再试): "
+                      "%s (%s)") % (p, last))
         return False
 
     # ================= ★ Task 2: 选择游戏路径（Windows 原生目录对话框） =================
@@ -1601,47 +1767,47 @@ class App:
         指到 bin/ 或 exe），主程序校验，写回 config.json 即时生效。
         """
         if self._busy.is_set():
-            self.log_line("[!] 已有任务在运行, 请先停止")
+            self.log_line(_("[!] 已有任务在运行, 请先停止"))
             return
-        self.log_line("[*] 选择游戏路径: 请在弹出的窗口中选择游戏安装目录"
-                      "（包含 bin 子目录的那一层）")
+        self.log_line(_("[*] 选择游戏路径: 请在弹出的窗口中选择游戏安装目录"
+                      "（包含 bin 子目录的那一层）"))
         try:
             path = await self._picker.get_directory_path(
-                dialog_title="选择游戏安装目录（包含 bin 子目录的那一层）",
+                dialog_title=_("选择游戏安装目录（包含 bin 子目录的那一层）"),
                 initial_directory=cl.INSTALL_ROOT or None)
         except Exception as exc:
-            self.log_line("[x] 打开目录选择窗口失败：%s" % exc)
+            self.log_line(_("[x] 打开目录选择窗口失败：%s") % exc)
             return
         if not path:
-            self.log_line("[*] 已取消选择游戏路径")
+            self.log_line(_("[*] 已取消选择游戏路径"))
             return
         root, notes = cl.normalize_install_root(path)
         for n in notes:
             self.log_line("[dbg]   %s" % n)
         ok, detail = cl.game_exe_probe(root)
         if not ok:
-            self.log_line("[!] 该目录下未找到 %s（%s）—— 仍将写入配置；"
-                          "请确认选的是包含 bin 子目录的那一层"
+            self.log_line(_("[!] 该目录下未找到 %s（%s）—— 仍将写入配置；"
+                          "请确认选的是包含 bin 子目录的那一层")
                           % (cl.game_exe_name(), detail))
         try:
             cl.set_install_root(root)
         except Exception as exc:
-            self.log_line("[x] 写入 config.json 失败：%s" % exc)
+            self.log_line(_("[x] 写入 config.json 失败：%s") % exc)
             return
-        self.log_line("[+] 游戏路径已设定: %s (%s %s)"
-                      % (root, cl.game_exe_name(), "存在 ✓" if ok else "缺失 ✗"))
-        self.set_status("状态: 游戏路径已设定")
+        self.log_line(_("[+] 游戏路径已设定: %s (%s %s)")
+                      % (root, cl.game_exe_name(), _("存在 ✓") if ok else _("缺失 ✗")))
+        self.set_status(_("状态: 游戏路径已设定"))
         self._refresh_path_display()
 
     # ================= 托盘（默认关闭；启用需确认；隐藏需第 2 次确认） =================
     async def _tray_enable_flow(self):
         if not await self._ui_confirm(
-                "启用托盘模式",
-                "启用后：\n"
+                _("启用托盘模式"),
+                _("启用后：\n"
                 "· 点窗口关闭按钮不再退出，而是先询问是否隐藏到托盘\n"
                 "· 隐藏后程序继续在后台运行，游戏会话不会中断\n"
                 "· 要真正退出：右键托盘图标 → 退出\n\n"
-                "确定启用托盘模式吗？"):
+                "确定启用托盘模式吗？")):
             self.tray_switch.value = False
             self.tray_switch.update()
             return
@@ -1653,28 +1819,28 @@ class App:
             self._tray_intents = queue.Queue()
             self._tray = TrayIcon(self._tray_intents,
                                   tooltip="CZN Launcher Lite")
-            self._tray.start(info="托盘模式已启用 —— 关闭窗口将先询问",
+            self._tray.start(info=_("托盘模式已启用 —— 关闭窗口将先询问"),
                              title="CZN Launcher Lite")
         except Exception as e:
             self._tray = None
             self._tray_intents = None
             self.tray_switch.value = False
             self.tray_switch.update()
-            self.log_line("[x] 托盘启用失败：%s" % e)
+            self.log_line(_("[x] 托盘启用失败：%s") % e)
             return
         # 启动时配置预置启用 / 用户确认启用两条路径都把开关拨回正确状态
         self.tray_switch.value = True
         self.tray_switch.update()
-        self.log_line("[*] 托盘模式已启用：关闭窗口将先询问，再决定是否隐藏")
-        self.set_status("状态: 托盘模式已启用")
+        self.log_line(_("[*] 托盘模式已启用：关闭窗口将先询问，再决定是否隐藏"))
+        self.set_status(_("状态: 托盘模式已启用"))
 
     def _tray_off(self):
         if self._tray is not None:
             self._tray.destroy()
             self._tray = None
             self._tray_intents = None
-            self.log_line("[*] 托盘模式已关闭：关闭窗口将直接退出")
-            self.set_status("状态: 已关闭托盘模式")
+            self.log_line(_("[*] 托盘模式已关闭：关闭窗口将直接退出"))
+            self.set_status(_("状态: 已关闭托盘模式"))
 
     async def _toggle_tray(self, e=None):
         if not self.tray_switch.value:
@@ -1701,7 +1867,7 @@ class App:
         self.page.window.visible = True
         self.page.window.focused = True
         self.page.update()
-        self.set_status("状态: 已从托盘恢复")
+        self.set_status(_("状态: 已从托盘恢复"))
 
     # ================= 窗口关闭 / 退出 =================
     async def _on_window_event(self, e: ft.WindowEvent):
@@ -1712,16 +1878,16 @@ class App:
             return
         if cl._cfg_bool("gui", "tray_confirm_on_hide", default=True) and \
                 not await self._ui_confirm(
-                    "隐藏到托盘",
-                    "将把窗口隐藏到托盘，程序继续在后台运行。\n"
+                    _("隐藏到托盘"),
+                    _("将把窗口隐藏到托盘，程序继续在后台运行。\n"
                     "正在执行的任务与游戏会话不会中断。\n\n"
                     "要真正退出：右键托盘图标 → 退出。\n\n"
-                    "确定隐藏到托盘吗？"):
+                    "确定隐藏到托盘吗？")):
             return
         self.page.window.visible = False
         self.page.update()
         self._tray.set_tip("CZN Launcher Lite —— %s" % self.status_text.value)
-        self.log_line("[*] 已隐藏到托盘 —— 程序仍在后台运行，游戏会话保持")
+        self.log_line(_("[*] 已隐藏到托盘 —— 程序仍在后台运行，游戏会话保持"))
 
     async def _really_close(self):
         """真正的退出路径：置取消 → 停管道 → 摘托盘 → 销毁窗口，进程随即结束。"""

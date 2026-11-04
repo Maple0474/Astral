@@ -33,6 +33,7 @@ import base64
 import collections
 import ctypes
 import hashlib
+import io
 import json
 import os
 import re
@@ -288,6 +289,10 @@ LOG_TS_MS = _cfg_bool("log", "timestamp_ms", default=True)
 
 # 版本号仅用于日志文件名与报告抬头，未配置则不写（不臆造版本）
 APP_VERSION = str(_cfg("app", "version", default="") or "")
+
+# 界面语言：gui.language = auto（跟随系统）| zh | en。GUI 与控制台共用。
+import i18n                                                     # noqa: E402
+UI_LANGUAGE = i18n.set_language(_cfg("gui", "language", default="auto"))
 
 # ====================================================================
 # 网络路径解析
@@ -1222,6 +1227,32 @@ def set_install_root(root):
     INSTALL_ROOT = root
     GAME_EXE_PATH = os.path.join(root, GAME_EXE_REL) if root else GAME_EXE_REL
     return root
+
+
+def save_gui_setting(key, value):
+    """只改 gui 段的一个键并写回 config.json（同时更新内存中的配置）。"""
+    data = {}
+    if _CONFIG_FILE.exists():
+        try:
+            data = _loads_config(
+                _decode_config(_CONFIG_FILE.read_bytes()) or "") or {}
+        except OSError:
+            data = {}
+    if not isinstance(data, dict):
+        data = {}
+    node = data.get("gui")
+    if not isinstance(node, dict):
+        node = {}
+        data["gui"] = node
+    node[key] = value
+    _CONFIG_FILE.write_text(json.dumps(data, ensure_ascii=False, indent=1),
+                            encoding="utf-8")
+    if isinstance(_CONFIG, dict):
+        mem = _CONFIG.get("gui")
+        if not isinstance(mem, dict):
+            mem = {}
+            _CONFIG["gui"] = mem
+        mem[key] = value
 
 
 def clear_device_config():
@@ -2648,22 +2679,53 @@ def dry_run():
 
 
 
+class _TranslatingStdout(io.TextIOBase):
+    """控制台英文模式：逐行经 i18n.tr_line 翻译后再写出。"""
+
+    def __init__(self, inner):
+        self._inner = inner
+        self._buf = ""
+
+    def write(self, s):
+        self._buf += s
+        while "\n" in self._buf:
+            line, self._buf = self._buf.split("\n", 1)
+            self._inner.write(i18n.tr_line(line) + "\n")
+        return len(s)
+
+    def flush(self):
+        if self._buf:
+            self._inner.write(i18n.tr_line(self._buf))
+            self._buf = ""
+        self._inner.flush()
+
+    def isatty(self):
+        return self._inner.isatty()
+
+
 def main():
+    _ = i18n._
     parser = argparse.ArgumentParser(
-        description="czn-lite 控制台版（与 GUI 共用同一套核心逻辑）")
+        description=_("czn-lite 控制台版（与 GUI 共用同一套核心逻辑）"))
     parser.add_argument("--keepalive-only", action="store_true",
-                        help="只运行管道保活服务（配合已运行的游戏）")
+                        help=_("只运行管道保活服务（配合已运行的游戏）"))
     parser.add_argument("--dry-run", action="store_true",
-                        help="自检：验证管道握手与环境变量组装，不登录不联网")
+                        help=_("自检：验证管道握手与环境变量组装，不登录不联网"))
     parser.add_argument("--offline", action="store_true",
-                        help="不联网：仅用 state.json 构建诊断数据，绝不轮换凭据")
+                        help=_("不联网：仅用 state.json 构建诊断数据，绝不轮换凭据"))
     parser.add_argument("--no-launch", action="store_true",
-                        help="完成登录与兑换后停止，不拉起游戏")
+                        help=_("完成登录与兑换后停止，不拉起游戏"))
     parser.add_argument("--guid",
-                        help="显式指定 REQUIRED_INFO 的 guid（默认自动导入）")
+                        help=_("显式指定 REQUIRED_INFO 的 guid（默认自动导入）"))
     parser.add_argument("--capture-stdout", action="store_true",
-                        help="诊断：重定向游戏进程 stdout 到文件")
+                        help=_("诊断：重定向游戏进程 stdout 到文件"))
+    parser.add_argument("--lang", choices=("auto", "zh", "en"),
+                        help="UI language / 界面语言 (default: config gui.language)")
     args = parser.parse_args()
+    if args.lang:
+        i18n.set_language(args.lang)
+    if i18n.is_en():
+        sys.stdout = _TranslatingStdout(sys.stdout)
 
     if args.dry_run:
         dry_run()

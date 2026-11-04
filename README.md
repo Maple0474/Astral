@@ -77,6 +77,25 @@ STOVE 的账密登录在服务端会要求**交互式人机验证码**（点选�
 
 界面日志**明文**（含凭据，请勿直接外发）；「导出日志」导出的是**已脱敏**的反馈日志，可直接发送。
 
+## 界面语言 / Language
+
+界面支持中文与英文，顶栏「English / 中文」按钮即时切换并写回 `config.json` 的
+`gui.language`（`auto` = 跟随系统语言，`zh`，`en`）。控制台版可用 `--lang en`。
+
+## Linux（Wine / Proton）下中文缺字
+
+Wine/Proton 里没有「微软雅黑」，旧版界面会出现「启.游.」这类缺字。现在启动器会自动
+寻找可用的中文字体并注册给界面，查找顺序：
+
+1. `config.json` → `gui.font_file`（手动指定字体文件路径）
+2. 程序目录下 `assets/fonts/` 里的任意 `.ttf` / `.otf` / `.ttc`
+3. Windows 字体目录、以及经 `Z:` 盘访问的 Linux 系统字体
+   （`/usr/share/fonts`、`~/.local/share/fonts`、Steam 容器的 `/run/host/fonts` 等）
+
+日志开头的 `[dbg] 界面字体:` 一行会显示实际用到的字体。若系统里没有中文字体，
+安装一个即可（如 `sudo apt install fonts-noto-cjk` / `sudo pacman -S noto-fonts-cjk`），
+或把字体文件直接放进 `assets/fonts/`。
+
 ## 构建
 
 ```
@@ -86,3 +105,50 @@ STOVE 的账密登录在服务端会要求**交互式人机验证码**（点选�
 ## 许可
 
 GNU General Public License v3.0，见 [LICENSE](LICENSE)。assets 目录内素材遵循各自独立协议，不属于本项目作者所有
+
+
+---
+
+## English
+
+Third-party minimal launcher for the global (STOVE) version of Chaos Zero Nightmare.
+
+> **Disclaimer**: unofficial tool, not affiliated with Smilegate / STOVE. For personal
+> study only, no commercial use. Using it may violate the game's terms of service and
+> put your account at risk — you use it at your own risk.
+
+### Language
+
+The UI is available in Chinese and English. Use the **中文 / English** button in the
+top bar to switch instantly; the choice is saved to `config.json` → `gui.language`
+(`auto` follows the system UI language — under Wine/Proton that is your `LANG`;
+`zh`; `en`). The console version accepts `--lang en`.
+
+### Quick start
+
+1. Keep `config.json` next to the exe and run `czn-lite-flet.exe`
+   (from source: `pip install -r requirements.txt`, then `python gui_flet.py`).
+2. Click **Collect offline info** to auto-detect the game install path, or
+   **Choose game path** to pick it manually (the folder that contains `bin`).
+3. Log in with **QR login** (scan with the STOVE mobile app, recommended) or
+   **Password login** (a captcha window may pop up — solve it by hand).
+4. Click **Launch game**.
+
+`state.json` is created automatically and holds your login credentials — treat it like
+your password. The on-screen log is plain text; **Export log** writes a redacted copy
+that is safe to share.
+
+### Linux (Wine / Proton): missing Chinese glyphs
+
+Wine/Proton has no "Microsoft YaHei", which made Chinese text render with missing
+characters (e.g. "启动游戏" showing as "启.游."). The launcher now looks for a CJK font
+and registers it with the UI, in this order:
+
+1. `config.json` → `gui.font_file` (explicit path to a font file)
+2. any `.ttf` / `.otf` / `.ttc` in `assets/fonts/` next to the program
+3. the Windows fonts folder, and Linux system fonts through the `Z:` drive
+   (`/usr/share/fonts`, `~/.local/share/fonts`, Steam's `/run/host/fonts`, …)
+
+The `[dbg] UI font:` line at the top of the log shows which font was picked. If you have
+no CJK font installed, install one (e.g. `sudo apt install fonts-noto-cjk`,
+`sudo pacman -S noto-fonts-cjk`) or drop a font file into `assets/fonts/`.

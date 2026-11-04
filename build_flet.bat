@@ -72,6 +72,10 @@ echo [4/4] placing config files...
 copy /y config.json dist\czn-lite-flet\ >nul
 mkdir dist\czn-lite-flet\assets\videos >nul 2>nul
 copy /y assets\videos\*.mp4 dist\czn-lite-flet\assets\videos\ >nul
+if exist assets\fonts (
+    mkdir dist\czn-lite-flet\assets\fonts >nul 2>nul
+    copy /y assets\fonts\*.* dist\czn-lite-flet\assets\fonts\ >nul
+)
 if not exist dist\czn-lite-flet\_internal\flet_desktop\app\flet-windows.zip (
     echo [x] bundled client missing in dist - package is NOT offline-capable.
     pause
