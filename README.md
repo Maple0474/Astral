@@ -114,7 +114,7 @@ python3 linux_desktop_icon.py
 ```
 
 它会找到可执行文件在本目录的 Lutris 游戏，在其配置里加环境变量 `GAMEID=umu-cznlite`
-（原文件备份为 `.bak`），使窗口类名变为 `steam_app_cznlite`；再安装 256 px 图标和对应
+（原文件备份为 `.bak`），使窗口类名变为 `steam_app_cznlite`；再安装 512 px 图标和对应
 `StartupWMClass` 的隐藏 `.desktop` 文件。之后从 Lutris 重启启动器即可。
 `--dry-run` 只预览，`--remove` 撤销桌面文件与图标，`--wm-class <类名>` 可跳过 Lutris 手动指定。
 
@@ -204,7 +204,7 @@ python3 linux_desktop_icon.py
 It finds the Lutris game whose executable is in that folder and adds the environment
 variable `GAMEID=umu-cznlite` to its config (the original is kept as `.bak`). That changes
 the window class from the shared `steam_app_default` to `steam_app_cznlite`. It then
-installs a 256 px icon and a hidden `.desktop` file with the matching `StartupWMClass`.
+installs a 512 px icon and a hidden `.desktop` file with the matching `StartupWMClass`.
 Restart the launcher from Lutris afterwards. `--dry-run` only previews the changes,
 `--remove` deletes the desktop file and icon, and `--wm-class <class>` skips Lutris and
 uses the class you give it (see `xprop WM_CLASS`).

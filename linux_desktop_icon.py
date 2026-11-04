@@ -16,8 +16,9 @@ WM_CLASS is "steam_app_<SteamAppId>", and umu derives SteamAppId from GAMEID
 
   1. finds the Lutris game whose exe lives in this folder (next to assets/),
   2. sets system.env.GAMEID = umu-cznlite in that game's config (with a .bak),
-  3. installs a 256 px icon + a hidden .desktop file with the matching
-     StartupWMClass.
+  3. installs the icon (assets/icon.png, 512 px in the package; else the
+     256 px image in assets/icon.ico) + a hidden .desktop file with the
+     matching StartupWMClass.
 
 Plain Wine (not Proton) names the window class after the process, which is
 the Flet client "flet.exe"; that case is detected from the Wine version.
@@ -43,7 +44,7 @@ HOME = Path.home()
 XDG_CONFIG = Path(os.environ.get("XDG_CONFIG_HOME") or HOME / ".config")
 XDG_DATA = Path(os.environ.get("XDG_DATA_HOME") or HOME / ".local" / "share")
 APPS_DIR = XDG_DATA / "applications"
-ICON_FILE = XDG_DATA / "icons" / "hicolor" / "256x256" / "apps" / f"{DESKTOP_ID}.png"
+HICOLOR = XDG_DATA / "icons" / "hicolor"
 DESKTOP_FILE = APPS_DIR / f"{DESKTOP_ID}.desktop"
 FLATPAK = HOME / ".var" / "app" / "net.lutris.Lutris"
 LUTRIS_DIRS = [  # native (old + new location), then Flatpak
@@ -235,8 +236,28 @@ def uses_proton(version) -> bool:
 
 
 # ---------------------------------------------------------------- icon
+def icon_file(size: int) -> Path:
+    return HICOLOR / f"{size}x{size}" / "apps" / f"{DESKTOP_ID}.png"
+
+
+def _png_size(blob: bytes):
+    if blob[:8] != b"\x89PNG\r\n\x1a\n" or blob[12:16] != b"IHDR":
+        return None
+    return struct.unpack(">2I", blob[16:24])
+
+
 def extract_icon():
-    """Largest PNG image inside assets/icon.ico (256 px) - plenty for a taskbar."""
+    """(size, png bytes) of the sharpest icon available.
+
+    The package ships assets/icon.png at 512 px (made from the 2048 px source
+    at build time); otherwise use the largest PNG inside assets/icon.ico (256).
+    """
+    png = ASSETS / "icon.png"
+    if png.is_file():
+        blob = png.read_bytes()
+        wh = _png_size(blob)
+        if wh and wh[0] == wh[1]:
+            return wh[0], blob
     ico = ASSETS / "icon.ico"
     data = ico.read_bytes()
     _, typ, count = struct.unpack_from("<3H", data, 0)
@@ -248,10 +269,10 @@ def extract_icon():
         w, h = w or 256, h or 256
         blob = data[off:off + size]
         if blob.startswith(b"\x89PNG") and (best is None or w * h > best[0]):
-            best = (w * h, blob)
+            best = (w * h, w, blob)
     if best is None:
         raise ValueError(f"{ico} has no PNG-compressed image to use")
-    return best[1]
+    return best[1], best[2]
 
 
 def desktop_entry(wm_class: str, icon: Path) -> str:
@@ -271,7 +292,7 @@ def desktop_entry(wm_class: str, icon: Path) -> str:
 
 def refresh_caches():
     for cmd in (["update-desktop-database", str(APPS_DIR)],
-                ["gtk-update-icon-cache", "-q", "-t", str(XDG_DATA / "icons" / "hicolor")],
+                ["gtk-update-icon-cache", "-q", "-t", str(HICOLOR)],
                 ["kbuildsycoca6"], ["kbuildsycoca5"]):
         if shutil.which(cmd[0]):
             subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -293,7 +314,7 @@ def main() -> int:
         return 1
 
     if args.remove:
-        for f in (DESKTOP_FILE, ICON_FILE):
+        for f in [DESKTOP_FILE, *sorted(HICOLOR.glob(f"*/apps/{DESKTOP_ID}.png"))]:
             if f.exists():
                 print(f"[-] removing {f}")
                 if not args.dry_run:
@@ -351,20 +372,24 @@ def main() -> int:
 
     print(f"[+] window class: {wm_class}")
     try:
-        icon_bytes = extract_icon()
+        size, icon_bytes = extract_icon()
+        icon = icon_file(size)
     except (OSError, ValueError, struct.error) as e:
         print(f"[x] Could not read the icon from {ASSETS}: {e}")
         return 1
-    print(f"[+] icon -> {ICON_FILE}")
+    print(f"[+] icon ({size} px) -> {icon}")
     print(f"[+] desktop entry -> {DESKTOP_FILE}")
     if args.dry_run:
         print("\n(dry run: nothing written)")
-        print(desktop_entry(wm_class, ICON_FILE))
+        print(desktop_entry(wm_class, icon))
         return 0
-    ICON_FILE.parent.mkdir(parents=True, exist_ok=True)
-    ICON_FILE.write_bytes(icon_bytes)
+    for old in HICOLOR.glob(f"*/apps/{DESKTOP_ID}.png"):  # other sizes from older runs
+        if old != icon:
+            old.unlink()
+    icon.parent.mkdir(parents=True, exist_ok=True)
+    icon.write_bytes(icon_bytes)
     APPS_DIR.mkdir(parents=True, exist_ok=True)
-    DESKTOP_FILE.write_text(desktop_entry(wm_class, ICON_FILE), encoding="utf-8")
+    DESKTOP_FILE.write_text(desktop_entry(wm_class, icon), encoding="utf-8")
     refresh_caches()
     print("\nDone. Restart the launcher from Lutris (if the Lutris configure dialog for")
     print("this game is open, close it without saving). Check with:  xprop WM_CLASS")

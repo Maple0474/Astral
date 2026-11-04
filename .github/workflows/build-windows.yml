@@ -76,6 +76,9 @@ jobs:
           New-Item -ItemType Directory -Force "$dist/assets/videos" | Out-Null
           Copy-Item assets/videos/*.mp4 "$dist/assets/videos/"
           Copy-Item assets/icon.ico "$dist/assets/"
+          # 512 px copy of the 2048 px icon.png for linux_desktop_icon.py
+          python -c "from PIL import Image; Image.open('assets/icon.png').convert('RGBA').resize((512, 512), Image.Resampling.LANCZOS).save('$dist/assets/icon.png', optimize=True)"
+          if ($LASTEXITCODE -ne 0) { throw "could not make the 512 px icon.png" }
           Copy-Item linux_desktop_icon.py $dist/
           if (Test-Path assets/fonts) {
             New-Item -ItemType Directory -Force "$dist/assets/fonts" | Out-Null
