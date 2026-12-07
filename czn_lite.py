@@ -53,6 +53,9 @@ from curl_cffi import CurlHttpVersion, requests
 from Crypto.Cipher import AES, PKCS1_v1_5
 from Crypto.PublicKey import RSA
 
+import i18n
+from i18n import LazyMessage, lazy, t
+
 # ====================================================================
 # 配置
 # --------------------------------------------------------------------
@@ -102,7 +105,7 @@ def _decode_config(raw):
         try:
             text = raw.decode(enc)
             if enc != "utf-8-sig":
-                CONFIG_NOTES.append("配置以 %s 编码解码" % enc)
+                CONFIG_NOTES.append(lazy("cfg.decoded_as", enc=enc))
             return text
         except UnicodeDecodeError:
             continue
@@ -152,23 +155,23 @@ def _loads_config(text):
     if repaired != text:
         data, err = _try(repaired)
         if data is not None:
-            CONFIG_NOTES.append("已自动修复：路径键里的单反斜杠按字面处理")
+            CONFIG_NOTES.append(lazy("cfg.fixed_backslash"))
             return data
-        CONFIG_NOTES.append("路径键规范化后仍失败：%s" % err)
+        CONFIG_NOTES.append(lazy("cfg.backslash_still_err", err=err))
 
     # 2) 原样
     data, err = _try(text)
     if data is not None:
         return data
-    CONFIG_NOTES.append("严格解析失败：%s" % err)
+    CONFIG_NOTES.append(lazy("cfg.strict_parse_err", err=err))
 
     # 3) 只去尾逗号
     if no_comma != text:
         data, err = _try(no_comma)
         if data is not None:
-            CONFIG_NOTES.append("已自动修复：去掉多余的尾逗号")
+            CONFIG_NOTES.append(lazy("cfg.fixed_trailing_comma"))
             return data
-        CONFIG_NOTES.append("去尾逗号后仍失败：%s" % err)
+        CONFIG_NOTES.append(lazy("cfg.comma_still_err", err=err))
 
     # 4) 路径键规范化 + 去尾逗号
     if repaired != text:
@@ -176,18 +179,18 @@ def _loads_config(text):
         if both != repaired:
             data, err = _try(both)
             if data is not None:
-                CONFIG_NOTES.append("已自动修复：单反斜杠 + 多余的尾逗号")
+                CONFIG_NOTES.append(lazy("cfg.fixed_both"))
                 return data
-            CONFIG_NOTES.append("路径键规范化+去尾逗号后仍失败：%s" % err)
+            CONFIG_NOTES.append(lazy("cfg.both_still_err", err=err))
 
     # 5) 通用非法转义修复（非路径键也可能写坏）
     generic = re.sub(r'\\(?!["\\/bfnrtu])', r'\\\\', repaired)
     if generic != repaired:
         data, err = _try(generic)
         if data is not None:
-            CONFIG_NOTES.append("已自动修复：非法转义序列")
+            CONFIG_NOTES.append(lazy("cfg.fixed_escape"))
             return data
-        CONFIG_NOTES.append("通用修复后仍失败：%s" % err)
+        CONFIG_NOTES.append(lazy("cfg.generic_still_err", err=err))
 
     return None
 
@@ -198,16 +201,16 @@ try:
         _text = _decode_config(_raw)
         _CONFIG = _loads_config(_text) if _text else None
         if _CONFIG is None:
-            CONFIG_NOTES.append("配置无法解析，已退化为内置默认值")
+            CONFIG_NOTES.append(lazy("cfg.fallback_defaults"))
             _CONFIG = {}
         elif not isinstance(_CONFIG, dict):
-            CONFIG_NOTES.append("配置顶层不是 JSON 对象，已忽略")
+            CONFIG_NOTES.append(lazy("cfg.not_json_object"))
             _CONFIG = {}
     else:
-        CONFIG_NOTES.append("未找到 config.json：%s" % _CONFIG_FILE)
+        CONFIG_NOTES.append(lazy("cfg.not_found", path=_CONFIG_FILE))
         _CONFIG = {}
 except Exception as e:
-    CONFIG_NOTES.append("读取 config.json 异常：%r" % (e,))
+    CONFIG_NOTES.append(lazy("cfg.read_err", err=e))
     _CONFIG = {}
 
 
@@ -291,7 +294,6 @@ LOG_TS_MS = _cfg_bool("log", "timestamp_ms", default=True)
 APP_VERSION = str(_cfg("app", "version", default="") or "")
 
 # 界面语言：gui.language = auto（跟随系统）| zh | en。GUI 与控制台共用。
-import i18n                                                     # noqa: E402
 UI_LANGUAGE = i18n.set_language(_cfg("gui", "language", default="auto"))
 
 # ====================================================================
@@ -312,7 +314,33 @@ class Route:
     source: str            # 默认直连 / 手动 / 按域名覆盖 / 系统(WinINET|PAC|WPAD)
     detail: str            # 人可读依据，进日志
     host: str = ""
+    source_msg: object = None
+    detail_msg: object = None
 
+
+def _make_route(proxies, source_key, detail, host="", detail_msg=None):
+    src_lazy = lazy(source_key)
+    dtl_lazy = detail_msg if detail_msg is not None else detail
+    return Route(
+        proxies=proxies,
+        source=str(src_lazy),
+        detail=str(dtl_lazy),
+        host=host,
+        source_msg=src_lazy,
+        detail_msg=dtl_lazy,
+    )
+
+
+_STAGE_KEY_ALIASES = {
+    "启动": "stage.startup",
+    "静默续期": "stage.silent_renew",
+    "扫码登录": "stage.qr_login",
+    "账号密码登录": "stage.pwd_login",
+    "启动游戏": "stage.launch_game",
+    "获取离线信息": "stage.collect_offline",
+    "令牌续期": "stage.token_renew",
+    "兑换游戏级令牌": "stage.token_exchange",
+}
 
 _DIRECT = {"all": ""}
 # 系统代理判定的缓存秒数：过期后重判（判定结果没变就静默续期）。
@@ -320,16 +348,18 @@ _DIRECT = {"all": ""}
 _SYSTEM_ROUTE_TTL = 30.0
 _NET_CACHE = {}
 _NET_LOCK = threading.Lock()
-_STAGE = {"name": "启动"}
+_STAGE = {"key": "stage.startup"}
 
 
 def set_stage(name):
     """标注当前流程阶段，供请求日志归类。"""
-    _STAGE["name"] = str(name)
+    s = str(name)
+    _STAGE["key"] = _STAGE_KEY_ALIASES.get(s, s)
 
 
 def stage():
-    return _STAGE["name"]
+    key = _STAGE["key"]
+    return lazy(key) if key.startswith("stage.") else key
 
 
 def _host_of(url):
@@ -467,10 +497,10 @@ def _system_proxy_for_url(url, pac_url=None, autodetect=False):
     """按 URL 求值系统代理（PAC / WPAD）。返回 (是否成功, 代理串或 None, 说明)。"""
     lib = _winhttp()
     if not lib:
-        return False, None, "winhttp 不可用"
+        return False, None, lazy("net.winhttp_unavail")
     handle = lib.WinHttpOpen("czn-lite", 0, None, None, 0)
     if not handle:
-        return False, None, "WinHttpOpen 失败"
+        return False, None, lazy("net.winhttp_open_err")
     try:
         opts = _AUTOPROXY_OPTIONS()
         opts.fAutoLogonIfChallenged = True
@@ -481,17 +511,16 @@ def _system_proxy_for_url(url, pac_url=None, autodetect=False):
             opts.dwFlags |= _WINHTTP_AUTOPROXY_AUTO_DETECT
             opts.dwAutoDetectFlags = _WINHTTP_AUTO_DETECT_DHCP | _WINHTTP_AUTO_DETECT_DNS_A
         if not opts.dwFlags:
-            return False, None, "无可用的自动代理配置"
+            return False, None, lazy("net.no_autoproxy")
         info = _PROXY_INFO()
         if not lib.WinHttpGetProxyForUrl(handle, url, ctypes.byref(opts),
                                          ctypes.byref(info)):
-            return False, None, "WinHttpGetProxyForUrl 失败(err=%d)" \
-                % ctypes.get_last_error()
+            return False, None, lazy("net.get_proxy_err", code=ctypes.get_last_error())
         if info.dwAccessType == _WINHTTP_ACCESS_TYPE_NAMED_PROXY:
-            return True, (info.lpszProxy or None), "按 URL 求值成功"
-        return True, None, "PAC/WPAD 判定直连"
+            return True, (info.lpszProxy or None), lazy("net.eval_ok")
+        return True, None, lazy("net.pac_wpad_direct")
     except Exception as e:
-        return False, None, "求值异常 %s" % e
+        return False, None, lazy("net.eval_err", err=e)
     finally:
         try:
             lib.WinHttpCloseHandle(handle)
@@ -502,35 +531,41 @@ def _system_proxy_for_url(url, pac_url=None, autodetect=False):
 def _system_route(url, host):
     """把系统代理配置转成 Route（静态 → PAC → WPAD → 直连）。"""
     if not (NET_READ_WININET or NET_READ_WINHTTP):
-        return Route(_DIRECT, "系统代理", "配置里关掉了系统代理读取 → 直连", host)
+        return _make_route(_DIRECT, "net.src.system", "", host,
+                           detail_msg=lazy("net.dtl.sys_disabled"))
     cfg = _system_proxy_static()
     if cfg is None:
-        return Route(_DIRECT, "系统代理", "读不到系统代理配置 → 直连", host)
+        return _make_route(_DIRECT, "net.src.system", "", host,
+                           detail_msg=lazy("net.dtl.sys_unreadable"))
     proxy, bypass, pac_url, autodetect = cfg
     bypass_all = ";".join(x for x in (bypass, NET_SYS_BYPASS_EXTRA) if x)
 
     if pac_url and NET_USE_PAC:
         ok, found, note = _system_proxy_for_url(url, pac_url=pac_url)
         if not ok:
-            return Route(_DIRECT, "系统(PAC)",
-                         "PAC 求值失败（%s）→ 直连" % note, host)
+            return _make_route(_DIRECT, "net.src.pac", "", host,
+                               detail_msg=lazy("net.dtl.pac_failed", note=note))
         if not found:
-            return Route(_DIRECT, "系统(PAC)", "PAC 判定直连", host)
-        return Route({"all": _normalize_proxy(found)}, "系统(PAC)", found, host)
+            return _make_route(_DIRECT, "net.src.pac", "", host,
+                               detail_msg=lazy("net.dtl.pac_direct"))
+        return _make_route({"all": _normalize_proxy(found)}, "net.src.pac", found, host)
 
     if autodetect and NET_USE_PAC:
         ok, found, note = _system_proxy_for_url(url, autodetect=True)
         if ok and found:
-            return Route({"all": _normalize_proxy(found)}, "系统(WPAD)", found, host)
+            return _make_route({"all": _normalize_proxy(found)}, "net.src.wpad", found, host)
         if ok:
-            return Route(_DIRECT, "系统(WPAD)", "WPAD 判定直连", host)
+            return _make_route(_DIRECT, "net.src.wpad", "", host,
+                               detail_msg=lazy("net.dtl.wpad_direct"))
 
     if not proxy:
-        return Route(_DIRECT, "系统代理", "系统未启用代理 → 直连", host)
+        return _make_route(_DIRECT, "net.src.system", "", host,
+                           detail_msg=lazy("net.dtl.sys_not_enabled"))
     if _bypass_match(host, bypass_all):
-        return Route(_DIRECT, "系统代理", "命中系统绕过表 → 直连", host)
+        return _make_route(_DIRECT, "net.src.system", "", host,
+                           detail_msg=lazy("net.dtl.sys_bypass"))
     found = _split_proxy(proxy, url)
-    return Route({"all": _normalize_proxy(found)}, "系统(WinINET)", found, host)
+    return _make_route({"all": _normalize_proxy(found)}, "net.src.wininet", found, host)
 
 
 def resolve_route(url):
@@ -567,23 +602,27 @@ def resolve_route(url):
     if override is not None:
         text = str(override).strip()
         if text.lower() in ("direct", "none", "off", ""):
-            route = Route(_DIRECT, "按域名覆盖", "%s → 直连" % host, host)
+            route = _make_route(_DIRECT, "net.src.override", "", host,
+                                detail_msg=lazy("net.dtl.host_direct", host=host))
         else:
-            route = Route({"all": _normalize_proxy(text)}, "按域名覆盖",
-                          "%s → %s" % (host, _normalize_proxy(text)), host)
+            norm = _normalize_proxy(text)
+            route = _make_route({"all": norm}, "net.src.override",
+                                "%s → %s" % (host, norm), host)
     elif NET_MODE == "manual":
         manual = _normalize_proxy(NET_MANUAL_URL)
         if not manual:
-            route = Route(_DIRECT, "手动代理",
-                          "network.manual_url 为空 → 直连", host)
+            route = _make_route(_DIRECT, "net.src.manual", "", host,
+                                detail_msg=lazy("net.dtl.manual_empty"))
         elif _bypass_match(host, NET_MANUAL_BYPASS):
-            route = Route(_DIRECT, "手动代理", "命中 manual_bypass → 直连", host)
+            route = _make_route(_DIRECT, "net.src.manual", "", host,
+                                detail_msg=lazy("net.dtl.manual_bypass"))
         else:
-            route = Route({"all": manual}, "手动代理", manual, host)
+            route = _make_route({"all": manual}, "net.src.manual", manual, host)
     elif NET_MODE == "system":
         route = _system_route(url, host)
     else:
-        route = Route(_DIRECT, "默认直连", "network.mode=%s" % NET_MODE, host)
+        route = _make_route(_DIRECT, "net.src.default_direct",
+                            "network.mode=%s" % NET_MODE, host)
 
     with _NET_LOCK:
         _NET_CACHE[cache_key] = (now, route)
@@ -592,21 +631,27 @@ def resolve_route(url):
                (stale.source, stale.proxies.get("all"))
                != (route.source, route.proxies.get("all")))
     if changed and NET_LOG_DECISIONS:
-        record("route", stage=stage(), host=host, source=route.source,
-               proxy=(route.proxies.get("all") or "直连"),
-               detail="系统代理判定变化: %s → %s"
-                      % (stale.proxies.get("all") or "直连",
-                         route.proxies.get("all") or "直连"))
+        old_p = stale.proxies.get("all") or lazy("word.direct")
+        new_p = route.proxies.get("all") or lazy("word.direct")
+        record("route", stage=stage(), host=host,
+               source=route.source_msg or route.source,
+               proxy=new_p,
+               detail=lazy("net.dtl.sys_changed", old=old_p, new=new_p))
     elif stale is None and NET_LOG_DECISIONS:
-        record("route", stage=stage(), host=host, source=route.source,
-               proxy=(route.proxies.get("all") or "直连"), detail=route.detail)
+        record("route", stage=stage(), host=host,
+               source=route.source_msg or route.source,
+               proxy=(route.proxies.get("all") or lazy("word.direct")),
+               detail=(route.detail_msg if route.detail_msg is not None else route.detail))
     return route
 
 
 def reset_route_cache():
-    """配置变化后清缓存（GUI 改设置时调用）。"""
+    """配置变化后清缓存（GUI 改设置或切换语言时调用）。"""
     with _NET_LOCK:
         _NET_CACHE.clear()
+
+
+i18n.add_listener(lambda _lang: reset_route_cache())
 
 
 def preflight(timeout=8):
@@ -616,7 +661,7 @@ def preflight(timeout=8):
     """
     url = API + "/"
     route = resolve_route(url)
-    target = route.proxies.get("all") or "直连"
+    target = route.proxies.get("all") or t("word.direct")
     started = time.time()
     try:
         session = requests.Session(impersonate="chrome", default_headers=False,
@@ -624,21 +669,21 @@ def preflight(timeout=8):
         session.headers.clear()
         session.get(url, timeout=(min(5, timeout), timeout),
                     proxies=route.proxies)
-        return True, "预检通过（%s，%dms）" % (target,
-                                              int((time.time() - started) * 1000))
+        return True, t("net.preflight_ok", target=target,
+                       ms=int((time.time() - started) * 1000))
     except Exception as e:
-        return False, "预检失败（%s）：%s" % (target, str(e)[:160])
+        return False, t("net.preflight_err", target=target, err=str(e)[:160])
 
 
 def network_summary():
-    """当前网络路径摘要，供界面状态条显示。"""
+    """当前网络路径摘要，供界面状态条与导出日志显示。"""
     probe = "%s://%s/" % ("https", "s-api.onstove.com")
     try:
         route = resolve_route(probe)
     except Exception as e:
-        return "网络：解析失败（%s）" % e
-    target = route.proxies.get("all") or "直连"
-    return "网络：%s（%s）" % (target, route.source)
+        return t("net.summary_err", err=e)
+    target = route.proxies.get("all") or t("word.direct")
+    return t("net.summary_ok", target=target, source=route.source)
 
 
 # ====================================================================
@@ -701,6 +746,8 @@ _URL_USERINFO = re.compile(r"://[^/@\s:]+:[^/@\s]*@")
 
 def mask_value(key, value):
     """按字段名脱敏。字段名不认识时原样返回（长度等非敏感信息保留）。"""
+    if isinstance(value, LazyMessage):
+        value = str(value)
     if isinstance(value, str):
         value = _URL_USERINFO.sub("://***:***@", value)
     name = str(key or "").strip().lower().replace("_", "-")
@@ -753,8 +800,20 @@ _LEAD_KEYS = ("stage", "method", "url", "host", "proxy", "route_source", "status
               "type", "where", "source", "detail", "value_len", "keys")
 
 
-def _render(ev, mask):
-    kind, fields = ev["kind"], dict(ev["f"])
+def _resolve_lazy(obj, lang_code=None):
+    if isinstance(obj, LazyMessage):
+        return obj.render(lang_code)
+    if isinstance(obj, dict):
+        return {k: _resolve_lazy(v, lang_code) for k, v in obj.items()}
+    if isinstance(obj, list):
+        return [_resolve_lazy(x, lang_code) for x in obj]
+    if isinstance(obj, tuple):
+        return tuple(_resolve_lazy(x, lang_code) for x in obj)
+    return obj
+
+
+def _render(ev, mask, lang_code=None):
+    kind, fields = ev["kind"], _resolve_lazy(dict(ev["f"]), lang_code)
     if mask:
         fields = mask_obj(fields)
     lead = []
@@ -772,9 +831,9 @@ def _render(ev, mask):
     return lines
 
 
-def render_ui(ev):
+def render_ui(ev, lang_code=None):
     """界面渲染：明文，绝对坦诚。"""
-    return _render(ev, mask=False)
+    return _render(ev, mask=False, lang_code=lang_code)
 
 
 def render_report(ev, reveal=None):
@@ -805,11 +864,12 @@ def _write_log_file(ev):
                 _LOG_FILE["size"] = path.stat().st_size if not fresh else 0
                 if fresh:
                     with open(path, "a", encoding="utf-8") as f:
-                        f.write("CZN Launcher Lite 会话日志（已脱敏）\n")
-                        f.write("启动 %s | 版本 %s | 脱敏 %s\n"
-                                % (time.strftime("%Y-%m-%d %H:%M:%S"),
-                                   APP_VERSION or "(未标注)",
-                                   "关（明文）" if LOG_EXPORT_REVEAL else "开"))
+                        f.write(t("report.session_header"))
+                        f.write(t("report.session_meta",
+                                  time=time.strftime("%Y-%m-%d %H:%M:%S"),
+                                  version=APP_VERSION or t("report.unspecified"),
+                                  redaction=t("report.redact_off")
+                                  if LOG_EXPORT_REVEAL else t("report.redact_on")))
                         _LOG_FILE["size"] = f.tell()
             text = "\n".join(render_report(ev)) + "\n"
             with open(path, "a", encoding="utf-8") as f:
@@ -827,16 +887,16 @@ def env_snapshot():
     cfg = _system_proxy_static()
     if cfg:
         proxy, bypass, pac_url, autodetect = cfg
-        snap["system_proxy"] = proxy or "(未启用)"
+        snap["system_proxy"] = proxy or t("report.disabled")
         snap["system_bypass"] = bypass[:200]
-        snap["pac_url"] = pac_url or "(无)"
+        snap["pac_url"] = pac_url or t("report.none")
         snap["autodetect"] = autodetect
     else:
-        snap["system_proxy"] = "(读取失败)"
+        snap["system_proxy"] = t("report.read_failed")
     snap["env_proxy"] = {k: os.environ[k] for k in
                          ("http_proxy", "https_proxy", "all_proxy", "no_proxy",
                           "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY")
-                         if os.environ.get(k)} or "(未设置)"
+                         if os.environ.get(k)} or t("report.not_set")
     snap["verify_tls"] = NET_VERIFY_TLS
     snap["route"] = network_summary()
     return snap
@@ -855,24 +915,23 @@ def export_report(out_dir=None, revealed=None):
     path = out_dir / name
 
     lines = []
-    lines.append("CZN Launcher Lite 反馈日志")
-    lines.append("生成时间 : %s" % time.strftime("%Y-%m-%d %H:%M:%S"))
-    lines.append("版本     : %s" % (APP_VERSION or "(未标注)"))
-    lines.append("可执行   : %s" % sys.executable)
-    lines.append("冻结运行 : %s" % bool(getattr(sys, "frozen", False)))
-    lines.append("脱敏状态 : %s" % ("★ 未脱敏（含明文凭据，切勿外发）" if reveal
-                                    else "已脱敏，可直接发送"))
-    lines.append("说明     : 本文件按字段级规则脱敏：令牌/密码只保留长度，"
-                 "邮箱保留首字母与域名，member_no/guid 保留后几位，"
-                 "会话类 ID 保留前 8 位。")
+    lines.append(t("report.title"))
+    lines.append(t("report.generated_at", time=time.strftime("%Y-%m-%d %H:%M:%S")))
+    lines.append(t("report.version", version=APP_VERSION or t("report.unspecified")))
+    lines.append(t("report.executable", exe=sys.executable))
+    lines.append(t("report.frozen", frozen=bool(getattr(sys, "frozen", False))))
+    lines.append(t("report.redaction",
+                   state=t("report.state_unredacted") if reveal
+                   else t("report.state_redacted")))
+    lines.append(t("report.note"))
     lines.append("")
     if LOG_ENV_SNAPSHOT:
-        lines.append("---- 环境快照 ----")
+        lines.append(t("report.section_env"))
         # 快照里含系统/环境变量代理串，必须与事件流走同一套脱敏
         for key, val in mask_obj(env_snapshot()).items():
             lines.append("%-14s %s" % (key, val))
         lines.append("")
-    lines.append("---- 事件流 ----")
+    lines.append(t("report.section_events"))
     for ev in events():
         lines.extend(render_report(ev, reveal=reveal))
     path.write_text("\n".join(lines) + "\n", encoding="utf-8")
@@ -905,23 +964,23 @@ def normalize_install_root(raw):
     if not s:
         return "", notes
     if s != str(raw).strip():
-        notes.append("去掉首尾空白/引号：%r -> %r" % (raw, s))
+        notes.append(lazy("path.stripped_quotes", raw=raw, cleaned=s))
     s = os.path.expandvars(os.path.expanduser(s))
     if "/" in s:
-        notes.append("正斜杠已转为反斜杠")
+        notes.append(lazy("path.slash_converted"))
         s = s.replace("/", "\\")
 
     if s.lower().endswith(".exe"):
-        notes.append("指向了 exe 文件，上跳两级取游戏根")
+        notes.append(lazy("path.up_from_exe"))
         s = os.path.dirname(os.path.dirname(s))
     elif os.path.basename(s.rstrip("\\/")).lower() == "bin":
-        notes.append("指向了 bin 目录，上跳一级取游戏根")
+        notes.append(lazy("path.up_from_bin"))
         # 先去掉尾部分隔符再 dirname —— 否则 "...\bin\" 只会被削成 "...\bin"
         s = os.path.dirname(s.rstrip("\\/"))
 
     norm = os.path.normpath(s)
     if norm != s:
-        notes.append("normpath：%r -> %r" % (s, norm))
+        notes.append(lazy("path.normpath", before=s, after=norm))
     return norm, notes
 
 
@@ -932,7 +991,7 @@ def game_exe_probe(root, exe_rel=None):
     改了 config 里的 game.game_exe 不会生效。
     """
     if not root:
-        return False, "install_root 为空"
+        return False, t("path.empty_root")
     exe = os.path.join(root, exe_rel or GAME_EXE_REL)
     return os.path.exists(exe), exe
 
@@ -950,20 +1009,20 @@ def detect_install_root_from_registry():
     返回 (路径, 说明)。
     """
     if os.name != "nt":
-        return "", "非 Windows 环境"
+        return "", t("path.not_windows")
     sub = r"SOFTWARE\SGUP\apps\%s" % GAME_ID
     try:
         with winreg.OpenKey(winreg.HKEY_CURRENT_USER, sub) as key:
             gp, _ = winreg.QueryValueEx(key, "GamePath")
     except OSError as e:
-        return "", "注册表 %s 读取失败：%s" % (sub, e)
+        return "", t("path.reg_read_err", sub=sub, err=e)
     if not gp:
-        return "", "注册表 GamePath 为空"
+        return "", t("path.reg_empty")
     gp, _n = normalize_install_root(gp)
     ok, detail = game_exe_probe(gp)
     if ok:
-        return gp, "注册表 %s\\GamePath" % sub
-    return "", "注册表 GamePath=%r 下未找到游戏主程序（%s）" % (gp, detail)
+        return gp, t("path.reg_source", sub=sub)
+    return "", t("path.reg_no_exe", gp=gp, detail=detail)
 
 
 # ---- 本机动态值（换设备会变，源码不给默认值） ----
@@ -994,9 +1053,9 @@ def _migrate_legacy_state():
         if legacy.exists():
             STATE_FILE.parent.mkdir(parents=True, exist_ok=True)
             STATE_FILE.write_bytes(legacy.read_bytes())
-            print("[+] 已迁移旧凭据：%s -> %s" % (legacy, STATE_FILE))
+            print(t("auth.migrated_legacy", src=legacy, dst=STATE_FILE))
     except Exception as e:
-        print("[!] 旧凭据迁移失败（不影响启动）：%s" % e)
+        print(t("auth.migrate_err", err=e))
 
 
 _migrate_legacy_state()
@@ -1034,9 +1093,9 @@ def _ensure_caller_detail():
                                  0, winreg.KEY_SET_VALUE)
         winreg.SetValueEx(key, "CallerDetail", 0, winreg.REG_SZ, value)
         winreg.CloseKey(key)
-        print("[*] 全新环境：已生成并写入 CallerDetail 安装指纹")
+        print(t("auth.caller_generated"))
     except Exception as exc:
-        print("[!] CallerDetail 写注册表失败（本次请求仍携带生成值）：%s" % exc)
+        print(t("auth.caller_write_err", err=exc))
     return value
 
 
@@ -1049,9 +1108,9 @@ def _rotate_caller_detail():
                                  0, winreg.KEY_SET_VALUE)
         winreg.SetValueEx(key, "CallerDetail", 0, winreg.REG_SZ, value)
         winreg.CloseKey(key)
-        print("[*] CallerDetail 已轮换（自愈重试）")
+        print(t("auth.caller_rotated"))
     except Exception as exc:
-        print("[!] CallerDetail 轮换写注册表失败：%s" % exc)
+        print(t("auth.caller_rotate_err", err=exc))
     return value
 
 
@@ -1066,7 +1125,7 @@ def machine_guid():
                             winreg.KEY_READ | winreg.KEY_WOW64_64KEY) as key:
             return winreg.QueryValueEx(key, "MachineGuid")[0]
     except Exception as e:
-        print("[!] 读取 MachineGuid 失败：%s" % e)
+        print(t("auth.machine_guid_err", err=e))
         return ""
 
 
@@ -1113,7 +1172,7 @@ def import_guid_from_official_log():
     if not data:
         return None
     guid = str(data.get("guid"))
-    print("[+] 已从官方启动器日志导入 guid：%s" % guid)
+    print(t("auth.imported_guid", guid=guid))
     return guid
 
 
@@ -1145,7 +1204,7 @@ def collect_local_info():
     if not info["game_exe_found"]:
         detected, trace = detect_install_root()
         if not detected:
-            trace.append("全部失败 —— 需在 config.json 里设置 game.install_root")
+            trace.append(t("path.detect_all_failed"))
         info["install_root_detected"] = detected
         info["detect_trace"] = trace
     return info
@@ -1164,7 +1223,7 @@ def detect_install_root():
 
     # ① 注册表（权威）
     reg_path, reg_note = detect_install_root_from_registry()
-    trace.append("注册表: %s" % reg_note)
+    trace.append(t("path.trace_reg", note=reg_note))
     if reg_path:
         return reg_path, trace
 
@@ -1174,10 +1233,10 @@ def detect_install_root():
         d = letter + ":\\"
         if os.path.exists(d):
             drives.append(letter + ":")
-    trace.append("可用盘符: %s" % drives)
+    trace.append(t("path.trace_drives", drives=drives))
 
     exe_name = os.path.basename(GAME_EXE_REL)
-    trace.append("探测目标: %s" % GAME_EXE_REL)
+    trace.append(t("path.trace_target", target=GAME_EXE_REL))
     patterns = [
         r"{d}\ChaosZeroNightmare\bin\{e}",
         r"{d}\Games\ChaosZeroNightmare\bin\{e}",
@@ -1194,14 +1253,13 @@ def detect_install_root():
             try:
                 hits = glob.glob(pat)
             except Exception as e:
-                trace.append("异常 %s -> %r" % (pat, e))
+                trace.append(t("path.trace_err", pat=pat, err=e))
                 continue
             if hits:
                 found = os.path.dirname(os.path.dirname(hits[0]))
-                trace.append("命中 %s -> %s" % (pat, found))
+                trace.append(t("path.trace_hit", pat=pat, found=found))
                 return found, trace
-    trace.append("探测模式全部未命中（共 %d 条 × %d 盘符）"
-                 % (len(patterns), len(drives)))
+    trace.append(t("path.trace_no_match", patterns=len(patterns), drives=len(drives)))
     return "", trace
 
 
@@ -1321,7 +1379,7 @@ def stove_password_field(password, pine_key=PINE_ENCRYPT_KEY):
     """明文密码 -> 32 位大写 hex。"""
     key = bytes.fromhex(pine_key)
     if len(key) != 16:
-        raise ValueError("PINE key 必须是 16 字节（32 hex）")
+        raise ValueError(t("auth.pine_key_err"))
     data = password.encode("utf-8")
     pad = 16 - len(data) % 16
     return AES.new(key, AES.MODE_ECB).encrypt(data + bytes([pad]) * pad).hex().upper()
@@ -1389,8 +1447,8 @@ class _LoggedSession:
         sent_headers = dict(self._s.headers or {})
         sent_headers.update(kw.get("headers") or {})
         record("req", stage=stage(), method=method, url=url, host=route.host,
-               proxy=(route.proxies.get("all") or "直连"),
-               route_source=route.source,
+               proxy=(route.proxies.get("all") or lazy("word.direct")),
+               route_source=(route.source_msg or route.source),
                headers=sent_headers,
                body=body if isinstance(body, dict) else None,
                params=kw.get("params"))
@@ -1500,8 +1558,9 @@ class StoveAuth:
         try:
             data = response.json()
         except Exception:
-            raise RuntimeError("[%s] 非 JSON 响应 %d: %s"
-                               % (tag, response.status_code, response.text[:200]))
+            raise RuntimeError(t("auth.non_json_resp", tag=tag,
+                                 status=response.status_code,
+                                 body=response.text[:200]))
         # 事件记录：界面明文、导出按字段名脱敏（access_token / refresh_token 等）
         _record_api(tag, response.status_code, data)
         limit = 2000 if ("signin" in tag or "refresh" in tag) else 400
@@ -1515,7 +1574,7 @@ class StoveAuth:
     # ---- 二维码登录 ----
     def qr_create(self):
         """申请扫码登录二维码。官方请求体恰为 4 键（不含 client_id/service_id）。"""
-        set_stage("扫码登录")
+        set_stage("stage.qr_login")
         body = {"login_type": "QR_LOGIN_LAUNCHER", "gds_info": self.gds,
                 "width": 180, "height": 180}
         r = self.s.post(API + "/auth-secure/v1.0/qr", json=body,
@@ -1531,7 +1590,7 @@ class StoveAuth:
 
     def signin_qr(self, qr_session):
         """扫码成功后的登录确认。"""
-        set_stage("扫码登录")
+        set_stage("stage.qr_login")
         return self._signin("QR", {"qr_login_session": qr_session})
 
     # ---- 账号密码登录（provider_cd="SO"）----
@@ -1540,7 +1599,7 @@ class StoveAuth:
     # 返回响应 dict 而不抛异常：49700 表示需要验证码，是正常中间态。
     def signin_password(self, user_id, password, captcha_token=None):
         """账号密码登录。返回响应 dict；`code==49700` 表示需要验证码。"""
-        set_stage("账号密码登录")
+        set_stage("stage.pwd_login")
         body = {"client_id": CLIENT_ID, "service_id": "Launcher",
                 "provider_cd": "SO",
                 "provider_data": {"user_id": user_id,
@@ -1568,7 +1627,7 @@ class StoveAuth:
                             headers=self._official_headers(extra), timeout=15)
             data = self._parse(r, "signin")
             if data.get("code") == 49700:
-                print("[!] 服务端要求图片验证码")
+                print(t("auth.image_captcha_req"))
                 self._captcha_token = self._do_image_captcha()
                 continue
             if data.get("code") not in (0, None):
@@ -1577,7 +1636,7 @@ class StoveAuth:
             self.signin_provider_cd = provider_cd
             self._apply_launcher(data)
             return data
-        raise RuntimeError("[signin] 验证码三次未通过")
+        raise RuntimeError(t("auth.captcha_3_fails"))
 
     def _do_image_captcha(self):
         """图片验证码：取验证码 → 打开图片 → 用户输入 → 校验换取 captchaToken。
@@ -1586,16 +1645,14 @@ class StoveAuth:
         captcha_key = data.get("captcha_key")
         image_url = data.get("image_url")
         if not image_url:
-            raise RuntimeError(
-                "[captcha] 服务端未返回验证码图片地址，验证码流程不可用；"
-                "请使用扫码登录")
+            raise RuntimeError(t("auth.captcha_no_url"))
         png = Path(__file__).with_name("captcha.png")
         try:
             png.write_bytes(self.s.get(image_url, timeout=15,
                                        headers=self._official_headers()).content)
-            print("[+] 验证码图片已保存：%s（%d 字节）" % (png, png.stat().st_size))
+            print(t("auth.captcha_saved", path=png, size=png.stat().st_size))
             os.startfile(str(png))
-            answer = input("验证码图片已打开，输入图中字符：").strip()
+            answer = input(t("auth.captcha_input_prompt")).strip()
             r = self.s.post(API + "/blockchecker/v3.0/captcha/verify",
                             json={"captcha_key": captcha_key,
                                   "captcha_value": answer},
@@ -1604,13 +1661,13 @@ class StoveAuth:
             token = (result.get("value", {}).get("captcha_token")
                      or result.get("value", {}).get("token"))
             if not token:
-                raise RuntimeError("[captcha] 校验响应中没有 token: %s"
-                                   % json.dumps(result)[:200])
+                raise RuntimeError(t("auth.captcha_no_token",
+                                     data=json.dumps(result)[:200]))
             return token
         finally:
             if png.exists():
                 png.unlink()
-                print("[*] 临时验证码图片已清理：%s" % png)
+                print(t("auth.captcha_cleaned", path=png))
 
     def captcha_keys(self):
         r = self.s.post(API + "/blockchecker/v1.0/captcha/keys",
@@ -1680,9 +1737,9 @@ class StoveAuth:
 
         成功返回 (access_token, refresh_token, member, user)；
         失败返回 None。refresh_token 每次轮换，调用方必须保存新值。"""
-        set_stage("令牌续期")
+        set_stage("stage.token_renew")
         if not self.launcher_refresh:
-            print("[!] 没有可用的 refresh_token，跳过续期")
+            print(t("auth.no_rt_skip"))
             return None
         body = {"client_id": CLIENT_ID, "service_id": "Launcher",
                 "provider_cd": "RT",
@@ -1692,11 +1749,10 @@ class StoveAuth:
                         headers=self._official_headers(), timeout=15)
         data = self._parse(r, "signin_RT")
         if data.get("code") not in (0, None):
-            print("[!] 续期失败 code=%s msg=%s"
-                  % (data.get("code"), data.get("message")))
+            print(t("auth.renew_failed", code=data.get("code"),
+                    msg=data.get("message")))
             if data.get("code") == 44010:
-                print("[!] 44010 表示该 refresh_token 已失效（官方启动器在别处"
-                      "登录过同一账号，或凭据放置过久），请重新扫码登录")
+                print(t("auth.renew_44010"))
             return None
         value = data.get("value") or {}
         if not isinstance(value, dict):
@@ -1707,8 +1763,8 @@ class StoveAuth:
             user = member["user"]
         access, refresh = value.get("access_token"), value.get("refresh_token")
         self._last_token_response = value
-        print("[+] 续期成功：member_no=%s user_id=%s"
-              % (member.get("member_no"), user.get("user_id")))
+        print(t("auth.renew_ok", member_no=member.get("member_no"),
+                user_id=user.get("user_id")))
         return access, refresh, member, user
 
     def game_check(self, skip_provider=False, skip_session=False):
@@ -1718,7 +1774,7 @@ class StoveAuth:
           · 鉴权只认 299 字符启动器级令牌（384 游戏级令牌会被 400000 拒绝）
           · device_key 与请求头 Transaction-ID 是同一个会话级 UUID
         返回 (http_status, json 或 None, 原始文本)。"""
-        set_stage("兑换游戏级令牌")
+        set_stage("stage.token_exchange")
         body = {
             "device_info": {"device_key": str(self.session_tid)},
             "gds_info": {
@@ -1736,8 +1792,7 @@ class StoveAuth:
         # 没有任何令牌时**不发** Authorization 头 —— 发 "bearer None" 是假凭据，
         # 既污染日志又可能被服务端按异常请求记账
         auth = {"Authorization": "bearer " + str(token)} if token else {}
-        print("[dbg][gc/check] Transaction-ID = device_key = %s（会话级同值）"
-              % self.session_tid)
+        print(t("auth.gc_tid_dbg", tid=self.session_tid))
         headers = self._official_headers({
             **auth,
             "market-name": "PC_MARKET",
@@ -1776,8 +1831,7 @@ class StoveAuth:
             self.launcher_access = renewed[0]
             if renewed[1]:
                 self.launcher_refresh = renewed[1]
-            print("[+] 启动器级令牌长度 %d（仅此级别可通过 gc/check 鉴权）"
-                  % len(str(renewed[0])))
+            print(t("auth.launcher_token_len", length=len(str(renewed[0]))))
 
         try:
             status, data, _text = self.game_check()
@@ -1785,23 +1839,22 @@ class StoveAuth:
                 value = data["value"]
                 access = value.get("access_token")
                 if access:
-                    print("[+] 游戏级令牌兑换成功，长度 %d" % len(access))
+                    print(t("auth.game_token_ok", length=len(access)))
                     return (access,
                             value.get("refresh_token")
                             or (renewed[1] if renewed else self.launcher_refresh),
                             value.get("member") or (renewed[2] if renewed else {}),
                             value.get("user") or (renewed[3] if renewed else {}))
-            print("[!] gc/v1.4/check 未返回令牌（HTTP %s；401=鉴权失败，"
-                  "400000=令牌级别不符），回退启动器级令牌" % status)
+            print(t("auth.gc_no_token", status=status))
         except Exception as e:
-            print("[!] gc/v1.4/check 异常，回退启动器级令牌：%s" % e)
+            print(t("auth.gc_err_fallback", err=e))
 
         # 兜底：/sign/v2.0/pc/refresh（官方从不调用，仅在续期失败时使用）。
         # 该端点响应为 Launcher 作用域，轮换出的 refresh_token 可以持久化。
         if renewed:
             return renewed
         if not self.launcher_refresh:
-            print("[!] 没有 refresh_token，无法兑换游戏级令牌")
+            print(t("auth.no_rt_for_game"))
             return None
         gds = {
             "is_default": bool(self.gds.get("is_default", False)),
@@ -1821,8 +1874,8 @@ class StoveAuth:
                         headers=self._official_headers(), timeout=15)
         data = self._parse(r, "refresh_game_token")
         if data.get("code") not in (0, None):
-            print("[!] 刷新失败 code=%s msg=%s"
-                  % (data.get("code"), data.get("message")))
+            print(t("auth.refresh_failed", code=data.get("code"),
+                    msg=data.get("message")))
             return None
         value = data.get("value") or {}
         if not isinstance(value, dict):
@@ -1835,8 +1888,8 @@ class StoveAuth:
         if refresh:
             self.launcher_refresh = refresh
         self._last_token_response = value
-        print("[+] 兜底刷新成功：member_no=%s user_id=%s"
-              % (member.get("member_no"), user.get("user_id")))
+        print(t("auth.fallback_refresh_ok", member_no=member.get("member_no"),
+                user_id=user.get("user_id")))
         return access, refresh, member, user
 
     def apply_game_token(self, result):
@@ -1882,8 +1935,8 @@ class StoveAuth:
             self.guid = self.game_guid
         if self.game_nickname:
             self.nickname = self.game_nickname
-        print("[+] 游戏级令牌已应用：guid=%s member_no=%s"
-              % (self.game_guid, self.game_member_no))
+        print(t("auth.game_token_applied", guid=self.game_guid,
+                member_no=self.game_member_no))
         return True
 
     def resolve_guid(self, explicit=None):
@@ -1901,8 +1954,7 @@ class StoveAuth:
         if self.guid:
             print("[*] REQUIRED_INFO.guid = %s" % self.guid)
         else:
-            print("[!] 未能确定 guid，游戏登录极可能报 41002；"
-                  "可在 state.json 中写入 \"guid\": \"...\" 显式指定")
+            print(t("auth.guid_unresolved"))
         return self.guid
 
     def import_member_fields_from_official_log(self):
@@ -1912,8 +1964,7 @@ class StoveAuth:
         只读官方日志，缺失时保留原值。"""
         data = import_required_info_from_official_log()
         if not data:
-            print("[!] 官方日志中没有 REQUIRED_INFO 明文，"
-                  "reg_dt/birth_dt 可能缺失（41002 风险）")
+            print(t("auth.no_official_ri"))
             return False
         member = getattr(self, "game_member", None)
         if not isinstance(member, dict):
@@ -1943,7 +1994,7 @@ class StoveAuth:
             self.game_birth_dt = member["birth_dt"]
             self.birth_dt = member["birth_dt"]
         if filled:
-            print("[+] 已从官方日志补齐账号字段：%s" % ", ".join(filled))
+            print(t("auth.filled_from_official", fields=", ".join(filled)))
         return True
 
     # ---- 凭据持久化 ----
@@ -1997,7 +2048,7 @@ class StoveAuth:
                     self.save()
                     return True
         except Exception as e:
-            print("[!] 静默续期失败：%s" % e)
+            print(t("auth.silent_renew_err", err=e))
         return False
 
 
@@ -2052,7 +2103,7 @@ class PipeServer(threading.Thread):
             255, 65536, 65536, 5000, security)
         self._pipe_handle = handle
         self._pipe_dup = self._dup_handle(handle)
-        print("[pipesrv] 监听 %s" % PIPE_NAME)
+        print(t("pipe.listening", pipe=PIPE_NAME))
         while self.running:
             try:
                 win32pipe.ConnectNamedPipe(handle, None)
@@ -2071,9 +2122,9 @@ class PipeServer(threading.Thread):
                     elif packet == 1001:
                         pass  # 心跳只收不应答：游戏分发表中没有 1001，回包会污染读循环
                     else:
-                        print("[pipesrv] 忽略未知包 %d" % packet)
+                        print(t("pipe.unknown_pkt", packet=packet))
             except Exception as e:
-                print("[pipesrv] 会话异常：%s" % e)
+                print(t("pipe.session_err", err=e))
             try:
                 # 先复位状态再断开：Disconnect 偶发失败也不能让 GUI
                 # 卡在「游戏运行中」
@@ -2137,8 +2188,8 @@ class PipeServer(threading.Thread):
             if not pid:
                 return                              # 会话已结束，看门狗收工
             if not self._pid_alive(int(pid)):
-                print("[pipesrv] 游戏进程 %s 已退出，取消挂起读取以结束会话" % pid)
-                record("pipe", event="游戏进程退出，结束管道会话", pid=pid)
+                print(t("pipe.game_exited_log", pid=pid))
+                record("pipe", event=lazy("pipe.game_exited_ev"), pid=pid)
                 # 状态先行复位：后续任何失败都不影响 GUI 回落
                 self.handshake_done.clear()
                 self.game_pid = None
@@ -2162,9 +2213,9 @@ class PipeServer(threading.Thread):
         并释放管道名。"""
         self.running = False
         self._watchdog_stop.set()            # 看门狗立即退出
-        t = self._watchdog_thread
-        if t and t.is_alive():
-            t.join(4)                        # 等它收尾，再关句柄副本
+        t_wd = self._watchdog_thread
+        if t_wd and t_wd.is_alive():
+            t_wd.join(4)                     # 等它收尾，再关句柄副本
         try:
             if self._pipe_dup is not None:
                 ctypes.windll.kernel32.CloseHandle(
@@ -2227,7 +2278,7 @@ class PipeServer(threading.Thread):
 
     # ---- 1000 握手 ----
     def _handle_1000(self, handle, payload):
-        print("[pipesrv] 收到 1000 握手（%d 字节）" % len(payload))
+        print(t("pipe.got_1000", size=len(payload)))
         try:
             text = payload.decode("utf-8")
         except UnicodeDecodeError:
@@ -2235,16 +2286,16 @@ class PipeServer(threading.Thread):
                 text = payload.decode("utf-16-le")
             except Exception:
                 text = payload.decode("utf-8", "replace")
-        print("[dbg][pipesrv] 1000 内容：%s" % text[:200])
+        print(t("pipe.1000_content", text=text[:200]))
         data = json.loads(text)
         value = data.get("value") if isinstance(data.get("value"), dict) else {}
         self.game_pubkey = (value.get("publicKey") or data.get("publicKey")
                             or value.get("public_key") or "")
         self.game_pid = value.get("pid")
         if not self.game_pubkey:
-            print("[pipesrv] 1000 中没有 publicKey：%s" % list(value.keys()))
+            print(t("pipe.no_pubkey", keys=list(value.keys())))
             return
-        print("[pipesrv] 公钥已接收（%d 字符）" % len(self.game_pubkey))
+        print(t("pipe.pubkey_ok", length=len(self.game_pubkey)))
 
         # 2000：RSA 公钥加密 JSON 文本 {"aesKey": ...}（游戏按 rapidjson 解析），
         # base64 后按 72 列换行，换行为字面反斜杠+n 两字符（游戏先替换再解码）
@@ -2271,12 +2322,12 @@ class PipeServer(threading.Thread):
                           self._envelope(0, "Success", encrypted.hex().upper()))
         self.handshake_done.set()
         # 看门狗：游戏退出但句柄被残留进程持有时强制收尾（防 GUI 卡运行中）
-        t = self._watchdog_thread
-        if not (t and t.is_alive()):
+        t_wd = self._watchdog_thread
+        if not (t_wd and t_wd.is_alive()):
             self._watchdog_thread = threading.Thread(
                 target=self._watch_game_pid, daemon=True, name="pipesrv-watchdog")
             self._watchdog_thread.start()
-        print("[pipesrv] 握手完成（2000/2001 已推送）")
+        print(t("pipe.handshake_done"))
 
 
 def _b64_any(text):
@@ -2361,16 +2412,15 @@ def launch_game(env, wait_seconds=12):
     # 前置校验：路径不对时立刻给出可读原因，而不是抛 WinError 123
     ok, detail = game_exe_probe(INSTALL_ROOT)
     if not ok:
-        print("[x] 无法拉起：游戏目录未配置或 %s 不存在" % game_exe_name())
+        print(t("launch.cannot_launch", exe=game_exe_name()))
         print("    install_root = %r" % INSTALL_ROOT)
-        print("    期望 %s = %s" % (game_exe_name(), detail))
+        print(t("launch.expected_exe", exe=game_exe_name(), detail=detail))
         if INSTALL_ROOT:
-            print("    该目录存在   = %s" % os.path.isdir(INSTALL_ROOT))
-            print("    其下 bin     = %s"
-                  % os.path.isdir(os.path.join(INSTALL_ROOT, "bin")))
+            print(t("launch.dir_exists", exists=os.path.isdir(INSTALL_ROOT)))
+            print(t("launch.bin_exists",
+                    exists=os.path.isdir(os.path.join(INSTALL_ROOT, "bin"))))
         else:
-            print("    提示：请在 config.json 里设置 game.install_root"
-                  "（填包含 bin 子目录的那一层）。")
+            print(t("launch.set_root_hint"))
         return False
 
     for key, value in env.items():
@@ -2399,13 +2449,11 @@ def launch_game(env, wait_seconds=12):
 
     if outcome.get("done"):
         if outcome["ok"]:
-            print("[launch] 游戏进程已创建（ShellExecuteExW，句柄 %s）" % sei.hProcess)
+            print(t("launch.shellexec_ok", handle=sei.hProcess))
             return True
-        print("[!] ShellExecuteExW 失败（Win32 错误码 %d），回退 CreateProcessW 直启"
-              % outcome["error"])
+        print(t("launch.shellexec_err", code=outcome["error"]))
     else:
-        print("[!] ShellExecuteExW %d 秒未返回（可能被残留进程或隐藏对话框阻塞）"
-              % wait_seconds)
+        print(t("launch.shellexec_timeout", seconds=wait_seconds))
 
     # 回退前先确认主程序是否已在跑，避免双开。判据要大小写不敏感，且名字不能
     # 超过 25 字符 —— tasklist 的 Image Name 列宽 25，长名会被截断。
@@ -2413,18 +2461,18 @@ def launch_game(env, wait_seconds=12):
         .decode("utf-8", errors="replace").lower()
     probe = os.path.basename(GAME_EXE_REL).lower()
     if probe in listing:
-        print("[+] 检测到 %s 已在运行，视为已拉起" % probe)
+        print(t("launch.already_running", exe=probe))
         return True
 
     try:
         # cwd 必须是非空有效目录：空串会抛 OSError WinError 123
         process = subprocess.Popen([GAME_EXE_PATH],
                                    cwd=INSTALL_ROOT or None)
-        print("[launch] 游戏进程已创建（CreateProcessW，pid=%s）" % process.pid)
+        print(t("launch.createproc_ok", pid=process.pid))
         return True
     except Exception as e:
-        print("[x] 拉起失败：%s（file=%s dir=%s）"
-              % (e, GAME_EXE_PATH, INSTALL_ROOT))
+        print(t("launch.failed_detail", err=e, file=GAME_EXE_PATH,
+                dir=INSTALL_ROOT))
         return False
 
 
@@ -2435,12 +2483,12 @@ def launch_game_capture_stdout(env, out_path=None):
             os.environ[key] = str(value)
     out_path = out_path or str(Path(__file__).with_name("game_stdout.log"))
     log = open(out_path, "wb")
-    print("[launch] 诊断模式：stdout/stderr → %s" % out_path)
+    print(t("launch.diag_stdout", path=out_path))
     process = subprocess.Popen([GAME_EXE_PATH],
                                cwd=INSTALL_ROOT or None,
                                stdout=log, stderr=subprocess.STDOUT,
                                stdin=subprocess.DEVNULL)
-    print("[launch] 主程序 pid=%s" % process.pid)
+    print(t("launch.main_pid", pid=process.pid))
     return process
 
 
@@ -2465,7 +2513,7 @@ def build_required_info(auth):
     game_expire_in = getattr(auth, "game_expire_in", None)
 
     if not game_access:
-        print("[!] 缺少游戏级令牌，回退启动器级（游戏后端将报 41002）")
+        print(t("launch.no_game_token_warn"))
 
     member_no = game_member_no or auth.member_no or "0"
     nickname = game_nickname or getattr(auth, "nickname", None) or ""
@@ -2574,22 +2622,31 @@ def validate_required_info(info):
     """REQUIRED_INFO 自检：必填字段齐全 + 数值字段合法 + 令牌为游戏级。"""
     for key in RI_MUST_HAVE:
         value = info.get(key)
-        assert value, "[REQUIRED_INFO] 缺少必填字段 %s" % key
+        assert value, t("ri.missing_field", key=key)
     for key in RI_NUMERIC:
         value = str(info.get(key) or "")
         assert value.lstrip("-").isdigit(), \
-            "[REQUIRED_INFO] %s 必须是数字字符串，实际 %s" % (key, value)
+            t("ri.not_numeric", key=key, value=value)
     for key in info:
         if key not in RI_PROTOCOL_KEYS:
-            print("[!] REQUIRED_INFO 含未知字段 %s（协议表中不存在）" % key)
+            print(t("ri.unknown_field", key=key))
 
 
 # ====================================================================
 # 5. 诊断与命令行入口
 # ====================================================================
+def qr_status_label(status):
+    """把扫码状态码（expired / close）转成当前语言可读文案。"""
+    if status == "expired":
+        return t("word.qr_expired")
+    if status == "close":
+        return t("word.qr_closed")
+    return str(status)
+
+
 def dry_run():
     """自检：用假令牌验证管道握手与环境变量组装（不登录、不联网、不起游戏）。"""
-    print("=== DRY RUN：管道握手 + 环境变量组装验证 ===")
+    print(t("cli.dryrun_banner"))
     fake_auth = types.SimpleNamespace(
         launcher_access="FAKE_LAUNCHER_" + "x" * 280,
         launcher_refresh="FAKE_REFRESH_" + "y" * 280,
@@ -2611,14 +2668,14 @@ def dry_run():
     env = build_env(fake_auth, {})
     assert len(env) >= 29, len(env)
     assert env["access_token"].startswith("FAKE_GAME_")
-    print("[+] 环境变量组装 OK（%d 个变量，令牌来自游戏级）" % len(env))
-    assert machine_guid() or os.name != "nt", "读取 MachineGuid 失败"
-    print("[+] MachineGuid = %s" % (machine_guid() or "<非 Windows>"))
+    print(t("cli.dryrun_env_ok", count=len(env)))
+    assert machine_guid() or os.name != "nt", t("cli.dryrun_mguid_err")
+    print("[+] MachineGuid = %s" % (machine_guid() or t("cli.not_windows")))
 
     required = build_required_info(fake_auth)
     validate_required_info(required)
     assert required["access_token"].startswith("FAKE_GAME_")
-    print("[+] REQUIRED_INFO 校验 OK（%d 字段，游戏级令牌）" % len(required))
+    print(t("cli.dryrun_ri_ok", count=len(required)))
 
     server = PipeServer(required)
     server.start()
@@ -2659,7 +2716,7 @@ def dry_run():
     cipher_b64 = value.replace("\\n", "")
     key_json = PKCS1_v1_5.new(pair).decrypt(base64.b64decode(cipher_b64), b"FAIL")
     key_text = json.loads(key_json.decode("ascii"))["aesKey"]
-    assert len(key_text) >= 32, "aesKey 须不少于 32 字符"
+    assert len(key_text) >= 32, t("cli.dryrun_aes_err")
     aes_key = key_text.encode("ascii")[:32]
     aes_iv = key_text.encode("ascii")[:16]
     packet, payload = recv()
@@ -2671,61 +2728,39 @@ def dry_run():
     validate_required_info(info)
     win32file.CloseHandle(handle)
     server.running = False
-    print("[+] 管道握手自测 OK（1000→2000→2001，1001 只收不应答）")
-    print("[+] ShellExecute 参数：file=%s dir=%s（主程序无参数）"
-          % (GAME_EXE_PATH, INSTALL_ROOT))
-    print("[+] %s 存在：%s" % (game_exe_name(), os.path.exists(GAME_EXE_PATH)))
+    print(t("cli.dryrun_pipe_ok"))
+    print(t("cli.dryrun_shellexec", file=GAME_EXE_PATH, dir=INSTALL_ROOT))
+    print(t("cli.dryrun_exe_exists", exe=game_exe_name(),
+            exists=os.path.exists(GAME_EXE_PATH)))
     print("=== DRY RUN PASS ===")
 
 
-
-class _TranslatingStdout(io.TextIOBase):
-    """控制台英文模式：逐行经 i18n.tr_line 翻译后再写出。"""
-
-    def __init__(self, inner):
-        self._inner = inner
-        self._buf = ""
-
-    def write(self, s):
-        self._buf += s
-        while "\n" in self._buf:
-            line, self._buf = self._buf.split("\n", 1)
-            self._inner.write(i18n.tr_line(line) + "\n")
-        return len(s)
-
-    def flush(self):
-        if self._buf:
-            self._inner.write(i18n.tr_line(self._buf))
-            self._buf = ""
-        self._inner.flush()
-
-    def isatty(self):
-        return self._inner.isatty()
-
-
 def main():
-    _ = i18n._
-    parser = argparse.ArgumentParser(
-        description=_("czn-lite 控制台版（与 GUI 共用同一套核心逻辑）"))
+    # Pre-parse --lang so `--lang en --help` renders argparse help in the chosen language.
+    pre = argparse.ArgumentParser(add_help=False)
+    pre.add_argument("--lang", choices=("auto", "zh", "en"))
+    pre_args, _ = pre.parse_known_args()
+    if pre_args.lang:
+        i18n.set_language(pre_args.lang)
+
+    parser = argparse.ArgumentParser(description=t("cli.desc"))
     parser.add_argument("--keepalive-only", action="store_true",
-                        help=_("只运行管道保活服务（配合已运行的游戏）"))
+                        help=t("cli.arg_keepalive"))
     parser.add_argument("--dry-run", action="store_true",
-                        help=_("自检：验证管道握手与环境变量组装，不登录不联网"))
+                        help=t("cli.arg_dryrun"))
     parser.add_argument("--offline", action="store_true",
-                        help=_("不联网：仅用 state.json 构建诊断数据，绝不轮换凭据"))
+                        help=t("cli.arg_offline"))
     parser.add_argument("--no-launch", action="store_true",
-                        help=_("完成登录与兑换后停止，不拉起游戏"))
+                        help=t("cli.arg_nolaunch"))
     parser.add_argument("--guid",
-                        help=_("显式指定 REQUIRED_INFO 的 guid（默认自动导入）"))
+                        help=t("cli.arg_guid"))
     parser.add_argument("--capture-stdout", action="store_true",
-                        help=_("诊断：重定向游戏进程 stdout 到文件"))
+                        help=t("cli.arg_capture"))
     parser.add_argument("--lang", choices=("auto", "zh", "en"),
-                        help="UI language / 界面语言 (default: config gui.language)")
+                        help=t("cli.arg_lang"))
     args = parser.parse_args()
     if args.lang:
         i18n.set_language(args.lang)
-    if i18n.is_en():
-        sys.stdout = _TranslatingStdout(sys.stdout)
 
     if args.dry_run:
         dry_run()
@@ -2737,16 +2772,16 @@ def main():
     if args.offline:
         auth.load(offline=True)
         args.no_launch = True
-        print("[*] --offline：仅用 state.json 构建诊断数据，不联网")
+        print(t("cli.offline_mode"))
     elif not auth.load():
-        print("[*] 无有效凭据，进入二维码扫码登录（手机 STOVE App）")
+        print(t("cli.no_creds_qr"))
         qr = auth.qr_create()
         image = base64.b64decode(qr["image"])
         qr_file = Path(__file__).with_name("qr.png")
         try:
             qr_file.write_bytes(image)
-            print("[+] 二维码已保存：%s（%d 字节）" % (qr_file, len(image)))
-            print("[+] 扫码地址：%s" % qr.get("url", ""))
+            print(t("cli.qr_saved", path=qr_file, size=len(image)))
+            print(t("cli.qr_url", url=qr.get("url", "")))
             os.startfile(str(qr_file))
             session = qr["session"]
             while True:
@@ -2757,7 +2792,8 @@ def main():
                     auth.signin_qr(session)
                     break
                 if status in ("expired", "close"):
-                    print("[-] 二维码已%s，重新生成" % status)
+                    print(t("cli.qr_regenerating",
+                            reason=qr_status_label(status)))
                     qr = auth.qr_create()
                     qr_file.write_bytes(base64.b64decode(qr["image"]))
                     os.startfile(str(qr_file))
@@ -2765,21 +2801,21 @@ def main():
         finally:
             if qr_file.exists():
                 qr_file.unlink()
-                print("[*] 临时二维码已清理：%s" % qr_file)
+                print(t("cli.qr_cleaned", path=qr_file))
         auth.save()
-        print("[+] 登录成功 member_no=%s guid=%s（启动器级）nickname=%s"
-              % (auth.member_no, auth.guid, auth.nickname))
+        print(t("cli.login_ok", member_no=auth.member_no, guid=auth.guid,
+                nickname=auth.nickname))
     else:
-        print("[+] 静默续期成功")
+        print(t("gui.log.silent_renew_ok"))
 
     # 游戏级令牌兑换（缺此步骤游戏后端报 41002）
     if not args.offline:
-        print("[*] 兑换游戏级令牌：signin(RT) → gc/v1.4/check…")
+        print(t("cli.exchanging_token"))
         token = auth.game_token()
         if token:
             auth.apply_game_token(token)
         else:
-            print("[!] 兑换失败，游戏后端极可能报 41002")
+            print(t("cli.exchange_failed"))
 
     auth.resolve_guid(explicit=args.guid)
     auth.import_member_fields_from_official_log()
@@ -2788,50 +2824,51 @@ def main():
     # 启动流程不碰更新：只有显式 --update / --verify-files 才执行
     required = build_required_info(auth)
     validate_required_info(required)
-    print("[*] REQUIRED_INFO 自检通过（%d 字段）" % len(required))
-    print("    guid=%s member_no=%s provider_cd=%s 令牌长度=%d"
-          % (required["guid"], required["member_no"], required["provider_cd"],
-             len(str(required["access_token"]))))
+    print(t("cli.ri_ok", count=len(required)))
+    print(t("cli.ri_summary", guid=required["guid"],
+            member_no=required["member_no"],
+            provider_cd=required["provider_cd"],
+            length=len(str(required["access_token"]))))
 
     env = build_env(auth, {})
-    print("[*] 环境变量已组装（%d 个）" % len(env))
+    print(t("cli.env_ok", count=len(env)))
 
     if args.keepalive_only:
         # 保活模式：游戏已由别的会话拉起，这里只补一个响应握手的管道服务
         if args.offline:
-            print("[!] --keepalive-only 需要真实令牌，不能与 --offline 同用")
+            print(t("cli.keepalive_offline_err"))
             return
-        print("[*] --keepalive-only：只运行管道保活服务（不拉起游戏）")
+        print(t("cli.keepalive_only"))
         server = PipeServer(required)
         server.start()
-        print("[*] 管道保活中，Ctrl+C 退出")
+        print(t("cli.pipe_keepalive_wait"))
         try:
             while True:
                 time.sleep(5)
         except KeyboardInterrupt:
-            print("\n[*] 退出")
+            print(t("cli.exit"))
 
     if args.offline or args.no_launch:
-        print("[*] --offline/--no-launch：停在启动前")
+        print(t("cli.stop_before_launch"))
         return
 
     server = PipeServer(required)
     server.start()
-    print("[*] 3 秒后拉起游戏…")
+    print(t("cli.launching_in_3s"))
     time.sleep(3)
     if args.capture_stdout:
         launch_game_capture_stdout(env)
     elif launch_game(env):
-        print("[+] 游戏已拉起（直接启动主程序）")
+        print(t("cli.game_launched"))
     else:
-        print("[-] 拉起失败")
+        print(t("cli.launch_failed"))
         return
-    print("[*] 主进程保活中，Ctrl+C 退出（游戏可继续运行）")
+    print(t("cli.main_keepalive_wait"))
     try:
         while True:
             time.sleep(5)
     except KeyboardInterrupt:
-        print("\n[*] 退出")
+        print(t("cli.exit"))
 
 
 if __name__ == "__main__":

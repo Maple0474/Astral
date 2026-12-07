@@ -32,6 +32,8 @@ import time
 from dataclasses import dataclass, field
 from typing import Callable, Optional
 
+from i18n import t
+
 API = "https://api.onstove.com"
 
 SITE_KEY_SIGN_IN = "4lmwALnopGieNmBSYs9jKsH5meeAbtSj"
@@ -95,7 +97,7 @@ def decode_value(v: str) -> str:
     try:
         return base64.b64decode(v).decode("utf-8", "replace")
     except Exception:
-        return "<非 base64>"
+        return t("captcha.not_base64")
 
 
 # ====================================================================
@@ -119,8 +121,8 @@ class BlockCheckerV3:
         data = r.json()
         v = data.get("value") or {}
         if not v.get("captcha_key"):
-            raise RuntimeError("[captcha] keys 无 captcha_key: %s"
-                               % json.dumps(data, ensure_ascii=False)[:200])
+            raise RuntimeError(t("captcha.no_key",
+                                 data=json.dumps(data, ensure_ascii=False)[:200]))
         res = v.get("resource") or {}
         steps = v.get("steps") or {}
         return CaptchaStep(
@@ -185,41 +187,41 @@ class CaptchaFlow:
             token = self._one_pass()
             if token:
                 return token
-            self._log("[captcha] 第 %d 轮未通过，重来" % attempt)
+            self._log(t("captcha.round_failed", attempt=attempt))
         return None
 
     def _one_pass(self) -> Optional[str]:
         for _ in range(self.MAX_STEPS):
             st = self.bc.download(self.bc.fetch())
-            self._log("[captcha] 题型=%s  第 %d/%d 步"
-                      % (st.type, st.current_step, st.total_steps))
+            self._log(t("captcha.step_info", kind=st.type,
+                        step=st.current_step, total=st.total_steps))
             try:
                 val = self.answer(st)
             except Exception as e:
-                self._log("[captcha] 作答异常: %r" % (e,))
+                self._log(t("captcha.answer_err", err=e))
                 return None
             if not val:
-                self._log("[captcha] 用户放弃")
+                self._log(t("captcha.user_cancelled"))
                 return None
-            self._log("[captcha] 提交答案（解码后: %s）" % decode_value(val))
+            self._log(t("captcha.submitting", decoded=decode_value(val)))
             resp = self.bc.submit(st, val)
             code = resp.get("code")
             if code == CODE_OK:
                 tok = self.bc.extract_token(resp)
                 if tok:
-                    self._log("[captcha] 拿到 token（%d 字符）" % len(tok))
+                    self._log(t("captcha.got_token", length=len(tok)))
                     return tok
-                self._log("[captcha] code=0 但无 token: %s"
-                          % json.dumps(resp, ensure_ascii=False)[:160])
+                self._log(t("captcha.code0_no_token",
+                            data=json.dumps(resp, ensure_ascii=False)[:160]))
                 return None
             if code == CODE_CAPTCHA_MORE:
-                self._log("[captcha] 还有下一步，继续")
+                self._log(t("captcha.more_steps"))
                 continue
             if code == CODE_CAPTCHA_WRONG:
-                self._log("[captcha] 答错了，重新出题")
+                self._log(t("captcha.wrong_answer"))
                 return None
-            self._log("[captcha] 未预期返回: %s"
-                      % json.dumps(resp, ensure_ascii=False)[:160])
+            self._log(t("captcha.unexpected_resp",
+                        data=json.dumps(resp, ensure_ascii=False)[:160]))
             return None
         return None
 
@@ -240,7 +242,7 @@ def solve_login_captcha(auth, ui_ask=None, on_event=None, site_key=None):
         try:
             from captcha_ui import ask_captcha      # 延迟导入：无 GUI 也能用本模块
         except Exception as e:
-            log("[captcha] 无法加载内置窗口（%s），请自行提供 ui_ask" % e)
+            log(t("captcha.builtin_ui_err", err=e))
             return None
         ui_ask = ask_captcha
     bc = BlockCheckerV3(auth, site_key or SITE_KEY_SIGN_IN)
@@ -252,7 +254,7 @@ def solve_login_captcha(auth, ui_ask=None, on_event=None, site_key=None):
 # ====================================================================
 def selftest() -> bool:
     ok = True
-    print("=== 答案编码自检 ===")
+    print(t("captcha.selftest_encode"))
     c = encode_click([(206, 28), (40, 141)])
     print("  encode_click([(206,28),(40,141)]) = %s  %s"
           % (c, "OK" if c == "MjA2LDI4LDQwLDE0MQ==" else "FAIL"))
@@ -267,7 +269,7 @@ def selftest() -> bool:
     ok &= (r2 == "MzAw")
 
     print()
-    print("=== 解码验证 ===")
+    print(t("captcha.selftest_decode"))
     for v in ("MjA2LDI4LDQwLDE0MQ==", "MzAw", "NTM="):
         print("  %-24s -> %s" % (v, decode_value(v)))
 
