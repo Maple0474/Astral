@@ -35,7 +35,7 @@ import queue
 import threading
 from ctypes import wintypes
 
-from i18n import _
+from i18n import t
 
 WM_CB = 0x8000 + 1                      # WM_APP + 1
 _ICON_ID = 1
@@ -88,7 +88,7 @@ class TrayIcon:
                                         name="czn-tray")
         self._thread.start()
         if not self._ready.wait(5):
-            raise RuntimeError(_("托盘窗口初始化超时"))
+            raise RuntimeError(t("tray.init_timeout"))
         ok = self._show(_NIM_ADD, info=info, title=title)
         self._visible = ok
         return ok
@@ -159,8 +159,8 @@ class TrayIcon:
         menu = None
         try:
             menu = win32gui.CreatePopupMenu()
-            win32gui.AppendMenu(menu, 0, 1, _("显示窗口"))
-            win32gui.AppendMenu(menu, 0, 2, _("退出"))
+            win32gui.AppendMenu(menu, 0, 1, t("tray.menu_show"))
+            win32gui.AppendMenu(menu, 0, 2, t("tray.menu_quit"))
             win32gui.SetForegroundWindow(hwnd)      # 菜单能收起的前提
             x, y = win32gui.GetCursorPos()
             cmd = win32gui.TrackPopupMenu(
