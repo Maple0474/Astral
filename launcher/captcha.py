@@ -21,7 +21,7 @@ r"""验证码处理 —— STOVE 登录的 blockchecker v3.0 协议。
   ④ token 放进 signin 的 `Captcha-Token` 请求头。
 
 自动解题不可行：click 是形状检索、rotate 是方向估计，都是 CV 任务。
-所以本模块只做协议，作答交给 UI（见 captcha_ui.py）。
+所以本模块只做协议，作答交给 UI。
 """
 
 from __future__ import annotations
@@ -32,7 +32,7 @@ import time
 from dataclasses import dataclass, field
 from typing import Callable, Optional
 
-from i18n import t
+from core.i18n import t
 
 API = "https://api.onstove.com"
 
@@ -51,9 +51,6 @@ CODE_CAPTCHA_BAD_PARAM = 49314     # 参数结构不对
 CODE_CAPTCHA_BAD_FORMAT = 49200    # 参数格式不对
 
 
-# ====================================================================
-# 数据模型
-# ====================================================================
 @dataclass
 class CaptchaStep:
     """一步验证码挑战。"""
@@ -73,14 +70,8 @@ class CaptchaStep:
             self.type, self.current_step, self.total_steps, self.key[:12])
 
 
-# ====================================================================
-# 答案编码 —— base64
-# ====================================================================
 def encode_click(points) -> str:
-    """点击坐标 -> captcha_value。多个点按逗号扁平化。
-
-    例：[(206,28), (40,141)] -> base64("206,28,40,141") = "MjA2LDI4LDQwLDE0MQ=="
-    """
+    """点击坐标 -> captcha_value。多个点按逗号扁平化。"""
     flat = []
     for x, y in points:
         flat += [int(x), int(y)]
@@ -100,14 +91,8 @@ def decode_value(v: str) -> str:
         return t("captcha.not_base64")
 
 
-# ====================================================================
-# 协议客户端
-# ====================================================================
 class BlockCheckerV3:
-    """`/blockchecker/v3.0/captcha/*` 客户端。
-
-    传入的 auth 需提供 `.s`（curl_cffi Session）与 `._official_headers()`。
-    """
+    """`/blockchecker/v3.0/captcha/*` 客户端。"""
 
     def __init__(self, auth, site_key: str = SITE_KEY_SIGN_IN):
         self.auth = auth
@@ -164,14 +149,8 @@ class BlockCheckerV3:
         return v.get("token") or v.get("captcha_token")
 
 
-# ====================================================================
-# 编排：多步验证码推进
-# ====================================================================
 class CaptchaFlow:
-    """fetch -> 用户作答 -> submit ->（49710 则继续）-> token。
-
-    实抓流程：click(1/2) -> 49710 -> rotate(2/2) -> token
-    """
+    """fetch -> 用户作答 -> submit ->（49710 则继续）-> token。"""
 
     MAX_STEPS = 5
     MAX_RETRY = 3
@@ -226,21 +205,12 @@ class CaptchaFlow:
         return None
 
 
-# ====================================================================
-# 一站式入口
-# ====================================================================
 def solve_login_captcha(auth, ui_ask=None, on_event=None, site_key=None):
-    """取题 -> 交 UI 作答 -> 提交 ->（多步则继续）-> token。
-
-    auth     : StoveAuth 实例
-    ui_ask   : callable(step) -> base64 答案；None 则用内置窗口
-    on_event : 日志回调
-    返回 token 字符串；取消或失败返回 None。
-    """
+    """取题 -> 交 UI 作答 -> 提交 ->（多步则继续）-> token。"""
     log = on_event or (lambda m: None)
     if ui_ask is None:
         try:
-            from captcha_ui import ask_captcha      # 延迟导入：无 GUI 也能用本模块
+            from captcha_ui import ask_captcha
         except Exception as e:
             log(t("captcha.builtin_ui_err", err=e))
             return None
@@ -249,9 +219,6 @@ def solve_login_captcha(auth, ui_ask=None, on_event=None, site_key=None):
     return CaptchaFlow(bc, ui_ask, on_event=log).run()
 
 
-# ====================================================================
-# 自检
-# ====================================================================
 def selftest() -> bool:
     ok = True
     print(t("captcha.selftest_encode"))

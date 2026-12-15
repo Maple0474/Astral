@@ -66,7 +66,8 @@ jobs:
             --collect-all flet --collect-all flet_desktop --collect-all flet_video `
             --collect-all curl_cffi --exclude-module numpy --exclude-module customtkinter `
             --add-data "vendor\flet-windows.zip;flet_desktop/app" `
-            gui_flet.py
+            --add-data "mods;mods" `
+            main.py
           if ($LASTEXITCODE -ne 0) { throw "PyInstaller failed" }
 
       - name: Place config and assets
@@ -79,7 +80,7 @@ jobs:
           # 512 px copy of the 2048 px icon.png for linux_desktop_icon.py
           python -c "from PIL import Image; Image.open('assets/icon.png').convert('RGBA').resize((512, 512), Image.Resampling.LANCZOS).save('$dist/assets/icon.png', optimize=True)"
           if ($LASTEXITCODE -ne 0) { throw "could not make the 512 px icon.png" }
-          Copy-Item linux_desktop_icon.py $dist/
+          Copy-Item core/platform_utils.py "$dist/linux_desktop_icon.py"
           if (Test-Path assets/fonts) {
             New-Item -ItemType Directory -Force "$dist/assets/fonts" | Out-Null
             Copy-Item assets/fonts/* "$dist/assets/fonts/"

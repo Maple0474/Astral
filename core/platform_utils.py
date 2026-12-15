@@ -1,33 +1,19 @@
 #!/usr/bin/env python3
-"""Sharp taskbar / Alt-Tab icon for CZN Launcher Lite under Lutris (Linux).
+"""Cross-platform utilities: Wine/Proton detection, CJK font lookup, and Lutris desktop icon helper.
 
-Run this ON LINUX, with the system python3 (NOT through Wine):
+Note: This module MUST remain strictly Python standard-library-only at top level
+so it can be copied to ``linux_desktop_icon.py`` in release builds and executed
+directly on Linux with the system ``python3`` (NOT through Wine).
 
     python3 linux_desktop_icon.py            # set up
     python3 linux_desktop_icon.py --dry-run  # only show what would change
     python3 linux_desktop_icon.py --remove   # undo the desktop entry / icon
-
-Why: Flet's window plugin hands Windows only a 32x32 window icon, and Wine
-forwards exactly that to the Linux desktop, which then upscales it (blurry).
-Desktops (KDE, GNOME, ...) prefer the icon of a .desktop file whose
-StartupWMClass matches the window's WM_CLASS. Under Lutris + Proton (umu) the
-WM_CLASS is "steam_app_<SteamAppId>", and umu derives SteamAppId from GAMEID
-("umu-default" -> "steam_app_default", shared by every game). So this script:
-
-  1. finds the Lutris game whose exe lives in this folder (next to assets/),
-  2. sets system.env.GAMEID = umu-cznlite in that game's config (with a .bak),
-  3. installs the icon (assets/icon.png, 512 px in the package; else the
-     256 px image in assets/icon.ico) + a hidden .desktop file with the
-     matching StartupWMClass.
-
-Plain Wine (not Proton) names the window class after the process, which is
-the Flet client "flet.exe"; that case is detected from the Wine version.
-Only the Python standard library is used.
 """
 from __future__ import annotations
 
 import argparse
 import codecs
+import ctypes
 import os
 import re
 import shutil
@@ -36,7 +22,8 @@ import subprocess
 import sys
 from pathlib import Path
 
-APP_DIR = Path(__file__).resolve().parent
+_HERE = Path(__file__).resolve().parent
+APP_DIR = _HERE if (_HERE / "assets").is_dir() else _HERE.parent
 ASSETS = APP_DIR / "assets"
 DEFAULT_GAMEID = "umu-cznlite"
 DESKTOP_ID = "czn-lite"
@@ -47,20 +34,111 @@ APPS_DIR = XDG_DATA / "applications"
 HICOLOR = XDG_DATA / "icons" / "hicolor"
 DESKTOP_FILE = APPS_DIR / f"{DESKTOP_ID}.desktop"
 FLATPAK = HOME / ".var" / "app" / "net.lutris.Lutris"
-LUTRIS_DIRS = [  # native (old + new location), then Flatpak
+LUTRIS_DIRS = [
     XDG_CONFIG / "lutris",
     XDG_DATA / "lutris",
     FLATPAK / "config" / "lutris",
     FLATPAK / "data" / "lutris",
 ]
-UMU_ID_RE = re.compile(r"^umu-[\w]+$")  # same rule umu-run uses
+UMU_ID_RE = re.compile(r"^umu-[\w]+$")
+
+# ====================================================================
+# Wine / Proton detection & UI CJK font resolution
+# ====================================================================
+UI_FONT_FAMILY = "CznUiFont"
+_FONT_EXTS = (".ttf", ".otf", ".ttc", ".otc")
+_FONT_NAME_PREFS = (
+    "msyh.ttc", "msyh.ttf", "deng.ttf", "simhei.ttf",
+    "notosanssc-regular", "notosanscjksc-regular", "notosanscjk-regular",
+    "notosanscjk-vf", "sourcehansanssc-regular", "sourcehansanscn-regular",
+    "sourcehansans-regular", "wqy-microhei", "wqy-zenhei",
+    "droidsansfallbackfull", "droidsansfallback", "simsun.ttc", "msjh.ttc",
+)
+
+
+def is_wine() -> bool:
+    try:
+        return hasattr(ctypes.windll.ntdll, "wine_get_version")
+    except Exception:
+        return False
+
+
+def _font_rank(name: str):
+    n = name.lower()
+    if not n.endswith(_FONT_EXTS):
+        return None
+    for i, pref in enumerate(_FONT_NAME_PREFS):
+        if n.startswith(pref):
+            heavy = any(
+                w in n
+                for w in ("bold", "black", "light", "thin", "medium", "heavy", "mono", "serif")
+            )
+            return i * 2 + (1 if heavy else 0)
+    return None
+
+
+def _best_font_in(dirs, max_files: int = 20000):
+    best = None
+    seen = 0
+    for d in dirs:
+        if not d or not os.path.isdir(d):
+            continue
+        for root, _dirs, files in os.walk(d):
+            for f in files:
+                seen += 1
+                r = _font_rank(f)
+                if r is not None and (best is None or r < best[0]):
+                    best = (r, os.path.join(root, f))
+                if seen > max_files:
+                    break
+        if best is not None and best[0] < 4:
+            break
+    return best[1] if best else None
+
+
+def resolve_ui_font(
+    base_dir: Path, custom_font: str = ""
+) -> tuple[str, str | None, str | None, str | None]:
+    """Return ``(font_family, font_path_or_none, note_or_none, missing_custom_path)``."""
+    missing_custom = None
+    custom = str(custom_font or "").strip()
+    if custom:
+        if os.path.isfile(custom):
+            return UI_FONT_FAMILY, custom, "config ui.font_file", None
+        missing_custom = custom
+    local = base_dir / "assets" / "fonts"
+    if local.is_dir():
+        files = sorted(f for f in local.iterdir() if f.suffix.lower() in _FONT_EXTS)
+        if files:
+            ranked = sorted(
+                files,
+                key=lambda f: (_font_rank(f.name) is None, _font_rank(f.name) or 0),
+            )
+            return UI_FONT_FAMILY, str(ranked[0]), "assets/fonts", missing_custom
+    windir = os.environ.get("WINDIR") or os.environ.get("SystemRoot") or r"C:\Windows"
+    win_fonts = os.path.join(windir, "Fonts")
+    wine = is_wine()
+    if not wine and os.path.exists(os.path.join(win_fonts, "msyh.ttc")):
+        return "Microsoft YaHei UI", None, "system (Microsoft YaHei UI)", missing_custom
+    dirs = [win_fonts]
+    if wine or os.name != "nt":
+        z = "Z:" if os.name == "nt" else ""
+        home = os.environ.get("HOME", "")
+        linux_dirs = [
+            "/run/host/fonts", "/run/host/local-fonts",
+            "/run/host/user-fonts", "/run/host/usr/share/fonts",
+            "/usr/share/fonts", "/usr/local/share/fonts",
+        ]
+        if home.startswith("/"):
+            linux_dirs += [home + "/.local/share/fonts", home + "/.fonts"]
+        dirs += [z + d.replace("/", os.sep) if z else d for d in linux_dirs]
+    found = _best_font_in(dirs)
+    if found:
+        return UI_FONT_FAMILY, found, found, missing_custom
+    return "Microsoft YaHei UI", None, None, missing_custom
 
 
 # ---------------------------------------------------------------- tiny YAML
-# Lutris writes its game files with yaml.safe_dump(default_flow_style=False):
-# block mappings, 2-space indent. Editing the text (rather than load+dump)
-# keeps the rest of the user's file byte-for-byte unchanged.
-
 def _indent(line: str) -> int:
     return len(line) - len(line.lstrip(" "))
 
@@ -86,7 +164,8 @@ def _block_end(lines, key_idx):
     while i < len(lines):
         ln = lines[i]
         if _is_content(ln) and _indent(ln) <= base and not (
-                _indent(ln) == base and ln.lstrip().startswith("- ")):
+            _indent(ln) == base and ln.lstrip().startswith("- ")
+        ):
             break
         i += 1
     return i
@@ -143,8 +222,10 @@ def yaml_set_env(lines, name, value):
     ci = _child_indent(lines, sys_i, sys_end)
     env_i = _find_key(lines, "env", sys_i + 1, sys_end, ci)
     if env_i is None:
-        lines[sys_i + 1:sys_i + 1] = [" " * ci + "env:\n",
-                                      " " * (ci * 2) + f"{name}: {_quote(value)}\n"]
+        lines[sys_i + 1:sys_i + 1] = [
+            " " * ci + "env:\n",
+            " " * (ci * 2) + f"{name}: {_quote(value)}\n",
+        ]
         return lines
     inline = _scalar(lines[env_i])
     if inline not in ("", "{}"):
@@ -211,7 +292,6 @@ def find_game():
 
 
 def game_name(cfg: Path) -> str:
-    """Lutris names game configs '<slug>-<timestamp>.yml'."""
     return re.sub(r"-\d+$", "", cfg.stem)
 
 
@@ -221,14 +301,14 @@ def wine_version(lines, cfg: Path):
         return v
     runner_cfg = cfg.parent.parent / "runners" / "wine.yml"
     try:
-        return yaml_get(runner_cfg.read_text(encoding="utf-8").splitlines(True),
-                        "wine", "version")
+        return yaml_get(
+            runner_cfg.read_text(encoding="utf-8").splitlines(True), "wine", "version"
+        )
     except (OSError, UnicodeDecodeError):
         return None
 
 
 def uses_proton(version) -> bool:
-    # Recent Lutris defaults new Wine games to umu/GE-Proton; unknown -> Proton.
     if not version:
         return True
     v = version.lower()
@@ -247,11 +327,6 @@ def _png_size(blob: bytes):
 
 
 def extract_icon():
-    """(size, png bytes) of the sharpest icon available.
-
-    The package ships assets/icon.png at 512 px (made from the 2048 px source
-    at build time); otherwise use the largest PNG inside assets/icon.ico (256).
-    """
     png = ASSETS / "icon.png"
     if png.is_file():
         blob = png.read_bytes()
@@ -282,7 +357,6 @@ def desktop_entry(wm_class: str, icon: Path) -> str:
         "Name=CZN Launcher Lite\n"
         "Comment=Window icon for CZN Launcher Lite (created by linux_desktop_icon.py)\n"
         f"Icon={icon}\n"
-        # Some desktops ignore entries without Exec; this one is hidden anyway.
         "Exec=lutris\n"
         f"StartupWMClass={wm_class}\n"
         "NoDisplay=true\n"
@@ -291,22 +365,33 @@ def desktop_entry(wm_class: str, icon: Path) -> str:
 
 
 def refresh_caches():
-    for cmd in (["update-desktop-database", str(APPS_DIR)],
-                ["gtk-update-icon-cache", "-q", "-t", str(HICOLOR)],
-                ["kbuildsycoca6"], ["kbuildsycoca5"]):
+    for cmd in (
+        ["update-desktop-database", str(APPS_DIR)],
+        ["gtk-update-icon-cache", "-q", "-t", str(HICOLOR)],
+        ["kbuildsycoca6"],
+        ["kbuildsycoca5"],
+    ):
         if shutil.which(cmd[0]):
             subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
-# ---------------------------------------------------------------- main
 def main() -> int:
-    ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    ap = argparse.ArgumentParser(description=(__doc__ or "").split("\n\n")[0])
     ap.add_argument("--dry-run", action="store_true", help="show changes, write nothing")
-    ap.add_argument("--remove", action="store_true",
-                    help="delete the .desktop file and icon (GAMEID is left as is)")
-    ap.add_argument("--gameid", default=DEFAULT_GAMEID,
-                    help=f"umu GAMEID to set (default {DEFAULT_GAMEID})")
-    ap.add_argument("--wm-class", help="skip Lutris, use this WM_CLASS (see: xprop WM_CLASS)")
+    ap.add_argument(
+        "--remove",
+        action="store_true",
+        help="delete the .desktop file and icon (GAMEID is left as is)",
+    )
+    ap.add_argument(
+        "--gameid",
+        default=DEFAULT_GAMEID,
+        help=f"umu GAMEID to set (default {DEFAULT_GAMEID})",
+    )
+    ap.add_argument(
+        "--wm-class",
+        help="skip Lutris, use this WM_CLASS (see: xprop WM_CLASS)",
+    )
     args = ap.parse_args()
 
     if os.name == "nt":
@@ -332,9 +417,11 @@ def main() -> int:
         hits = find_game()
         if not hits:
             print(f"[x] No Lutris game found whose executable is in:\n      {APP_DIR}")
-            print("    Searched: " + ", ".join(str(d / 'games') for d in LUTRIS_DIRS))
-            print("    Add the launcher to Lutris first, or pass --wm-class "
-                  "(get it from: xprop WM_CLASS).")
+            print("    Searched: " + ", ".join(str(d / "games") for d in LUTRIS_DIRS))
+            print(
+                "    Add the launcher to Lutris first, or pass --wm-class "
+                "(get it from: xprop WM_CLASS)."
+            )
             return 1
         if len(hits) > 1:
             print("[!] Several Lutris games point into this folder; updating all of them:")
@@ -343,8 +430,6 @@ def main() -> int:
             print(f"[+] Lutris game: {game_name(cfg)}  ({cfg})")
             print(f"    Wine version: {version or '(default)'}")
             if not uses_proton(version):
-                # Plain Wine: the class is the lowercased exe name of the process
-                # that owns the window, i.e. the Flet client.
                 wm_class = wm_class or "flet.exe"
                 print("    Plain Wine (not Proton): window class is 'flet.exe', GAMEID not needed.")
                 continue
@@ -359,8 +444,10 @@ def main() -> int:
                     new = yaml_set_env(lines, "GAMEID", gameid)
                 except ValueError as e:
                     print(f"[x] Could not edit {cfg}: {e}")
-                    print(f"    Set it by hand: Configure -> System options -> "
-                          f"Environment variables: GAMEID = {gameid}")
+                    print(
+                        f"    Set it by hand: Configure -> System options -> "
+                        f"Environment variables: GAMEID = {gameid}"
+                    )
                     return 1
                 if not args.dry_run:
                     shutil.copy2(cfg, cfg.with_name(cfg.name + ".bak"))
@@ -383,7 +470,7 @@ def main() -> int:
         print("\n(dry run: nothing written)")
         print(desktop_entry(wm_class, icon))
         return 0
-    for old in HICOLOR.glob(f"*/apps/{DESKTOP_ID}.png"):  # other sizes from older runs
+    for old in HICOLOR.glob(f"*/apps/{DESKTOP_ID}.png"):
         if old != icon:
             old.unlink()
     icon.parent.mkdir(parents=True, exist_ok=True)
@@ -393,7 +480,7 @@ def main() -> int:
     refresh_caches()
     print("\nDone. Restart the launcher from Lutris (if the Lutris configure dialog for")
     print("this game is open, close it without saving). Check with:  xprop WM_CLASS")
-    print(f"It should print: \"{wm_class}\", \"{wm_class}\"")
+    print(f'It should print: "{wm_class}", "{wm_class}"')
     print("On KDE, if the old icon is still cached, log out and back in.")
     return 0
 

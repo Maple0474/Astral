@@ -20,8 +20,23 @@ Chaos Zero Nightmare（卡厄思梦境）国际服第三方极简启动器.
 
 ```bash
 pip install -r requirements.txt
-python gui_flet.py     # 图形界面（Flet / Material 3）
-python czn_lite.py     # 控制台版
+python main.py         # 图形界面（Flet / Material 3）
+python main.py --cli   # 控制台版
+```
+
+## 目录结构
+
+```text
+CZN-Launcher-Lite/
+├── main.py              # 唯一入口：初始化路径/配置/i18n，拉起 Flet UI
+├── core/                # 公共底层（paths / config / i18n / events / platform_utils）
+├── launcher/            # 登录、验证码、游戏路径探测与进程拉起
+├── modloader/           # 模组加载器后端（预留）
+├── ui/                  # Flet 界面（app / tray / views / components）
+├── mods/                # 内置模组目录（预留，打包时整目录打入）
+├── locales/             # 多语言文本（zh_CN / en_US）
+├── assets/              # 图标与启动动画
+└── tests/               # 单元测试
 ```
 
 ## 两种登录方式
@@ -49,29 +64,14 @@ STOVE 的账密登录在服务端会要求**交互式人机验证码**（点选�
 
 | 键 | 说明 |
 |---|---|
-| `game.install_root` | 游戏安装目录；用「获取离线信息」自动探测，或用「选择游戏路径」手动指定 |
-| `game.game_exe` | 游戏主程序相对路径（默认 `bin\ssr-stove-shield.exe`），启动与路径检测都以它为目标；游戏版本改名时改这一项 |
-| `platform.caller_id` | 官方客户端版本串 |
+| `launcher.game.install_root` | 游戏安装目录；用「获取离线信息」自动探测，或用「选择游戏路径」手动指定 |
+| `launcher.game.game_exe` | 游戏主程序相对路径（默认 `bin\ssr-stove-shield.exe`），启动与路径检测都以它为目标；游戏版本改名时改这一项 |
+| `launcher.platform.caller_id` | 官方客户端版本串 |
 
 `state.json` 由程序自动生成，内含登录凭据，**等同账号密码，切勿外传**。
 
 > 手动选择游戏路径时，选**包含 `bin` 子目录的那一层**。选错层级（指到
 > `bin` 或某个 exe）启动器会自动上跳纠正，并在日志里写明。
-
-## 网络与代理
-
-默认**直连**（显式锁定，不受系统代理与 `http_proxy` 等环境变量影响）。需要时点状态栏右侧「网络」切换，或改 `config.json` 的 `network.mode`：
-
-| 值 | 说明 |
-|---|---|
-| `direct` | 直连（默认） |
-| `system` | 跟随系统代理（支持静态代理、PAC、WPAD） |
-| `manual` | 手动指定，如 `socks5://127.0.0.1:1080` |
-
-覆盖范围：**启动器的全部出站请求**都走这一条路 —— 登录 / 令牌兑换、扫码轮询、
-验证码素材与提交。已实测核验：把 `network.mode` 设成指向死端口的手动代理后，
-上述每一类请求都改走该代理（`ConnectionError … over proxy 127.0.0.1:9`）。
-**不含**游戏进程自己的流量 —— 那是游戏引擎的 curl，需要代理请用系统代理/TUN。
 
 ## 日志与反馈
 
@@ -80,14 +80,14 @@ STOVE 的账密登录在服务端会要求**交互式人机验证码**（点选�
 ## 界面语言 / Language
 
 界面支持中文与英文，顶栏「English / 中文」按钮即时切换并写回 `config.json` 的
-`gui.language`（`auto` = 跟随系统语言，`zh`，`en`）。控制台版可用 `--lang en`。
+`ui.language`（`auto` = 跟随系统语言，`zh`，`en`）。控制台版可用 `python main.py --cli --lang en`。
 
 ## Linux（Wine / Proton）下中文缺字
 
 Wine/Proton 里没有「微软雅黑」，旧版界面会出现「启.游.」这类缺字。现在启动器会自动
 寻找可用的中文字体并注册给界面，查找顺序：
 
-1. `config.json` → `gui.font_file`（手动指定字体文件路径）
+1. `config.json` → `ui.font_file`（手动指定字体文件路径）
 2. 程序目录下 `assets/fonts/` 里的任意 `.ttf` / `.otf` / `.ttc`
 3. Windows 字体目录、以及经 `Z:` 盘访问的 Linux 系统字体
    （`/usr/share/fonts`、`~/.local/share/fonts`、Steam 容器的 `/run/host/fonts` 等）
@@ -98,11 +98,10 @@ Wine/Proton 里没有「微软雅黑」，旧版界面会出现「启.游.」这
 
 ### 托盘
 
-Wine/Proton 下托盘图标依赖 Wine 的系统托盘桥接，KDE Plasma（尤其 Wayland）上常常看不到。
-因此 `gui.tray_hide_mode` 默认 `auto`：Wine/Proton 下关闭窗口改为**最小化到任务栏**，
-原生 Windows 下仍隐藏到托盘。可显式设为 `hide` 或 `minimize`。关闭窗口的询问框里也有「退出」按钮。
+启用托盘模式后，关闭窗口会先询问是否隐藏到托盘（隐藏后程序继续在后台运行，游戏会话保持；要真正退出可右键托盘图标 → 退出，或直接在询问框点击「退出」）。
 
-`gui.tray_enabled` 为 `true` 时启动即直接启用托盘，不再弹确认框；界面上的托盘开关会自动写回此项。
+`ui.tray_enabled` 为 `true` 时启动即直接启用托盘，不再弹确认框；界面上的托盘开关会自动写回此项。
+Wine/Proton 下托盘图标依赖 Wine 的系统托盘桥接，KDE Plasma（尤其 Wayland）上可能看不到图标，请确认系统托盘桥接正常后再启用。
 
 ### 任务栏图标模糊（Lutris）
 
@@ -146,14 +145,14 @@ Third-party minimal launcher for the global (STOVE) version of Chaos Zero Nightm
 ### Language
 
 The UI is available in Chinese and English. Use the **中文 / English** button in the
-top bar to switch instantly; the choice is saved to `config.json` → `gui.language`
+top bar to switch instantly; the choice is saved to `config.json` → `ui.language`
 (`auto` follows the system UI language — under Wine/Proton that is your `LANG`;
-`zh`; `en`). The console version accepts `--lang en`.
+`zh`; `en`). The console version accepts `python main.py --cli --lang en`.
 
 ### Quick start
 
 1. Keep `config.json` next to the exe and run `czn-lite-flet.exe`
-   (from source: `pip install -r requirements.txt`, then `python gui_flet.py`).
+   (from source: `pip install -r requirements.txt`, then `python main.py`).
 2. Click **Collect offline info** to auto-detect the game install path, or
    **Choose game path** to pick it manually (the folder that contains `bin`).
 3. Log in with **QR login** (scan with the STOVE mobile app, recommended) or
@@ -170,7 +169,7 @@ Wine/Proton has no "Microsoft YaHei", which made Chinese text render with missin
 characters (e.g. "启动游戏" showing as "启.游."). The launcher now looks for a CJK font
 and registers it with the UI, in this order:
 
-1. `config.json` → `gui.font_file` (explicit path to a font file)
+1. `config.json` → `ui.font_file` (explicit path to a font file)
 2. any `.ttf` / `.otf` / `.ttc` in `assets/fonts/` next to the program
 3. the Windows fonts folder, and Linux system fonts through the `Z:` drive
    (`/usr/share/fonts`, `~/.local/share/fonts`, Steam's `/run/host/fonts`, …)
@@ -179,17 +178,16 @@ The `[dbg] UI font:` line at the top of the log shows which font was picked. If 
 no CJK font installed, install one (e.g. `sudo apt install fonts-noto-cjk`,
 `sudo pacman -S noto-fonts-cjk`) or drop a font file into `assets/fonts/`.
 
-### System tray under Wine / Proton
+### System tray
 
-Under Wine/Proton the tray icon depends on Wine's system tray bridge, which often does not
-show up in KDE Plasma's tray (especially on Wayland, or with Proton's Wayland driver).
-Hiding the window would then leave the launcher running with no way back, so
-`gui.tray_hide_mode` defaults to `auto`: under Wine/Proton closing the window **minimizes
-it to the taskbar** instead, while native Windows still hides it to the tray. Set it to
-`hide` or `minimize` to force either behaviour. The close dialog also has a **Quit** button.
+When tray mode is enabled, closing the window asks whether to hide it to the tray
+(the launcher keeps running in the background and the game session is preserved;
+right-click the tray icon → **Quit** or click **Quit** in the close dialog to exit).
 
-With `gui.tray_enabled: true` the tray is turned on at startup without a confirmation prompt;
+With `ui.tray_enabled: true` the tray is turned on at startup without a confirmation prompt;
 flipping the **Tray** switch in the UI saves this setting for you.
+Under Wine/Proton, the tray icon relies on Wine's system tray bridge and may not appear
+on desktops such as KDE Plasma (especially on Wayland).
 
 ### Blurry taskbar icon under Lutris
 

@@ -12,10 +12,8 @@ DEFAULT_HELP = (
     "4. 「续期」用于凭据静默续期，需要已有本地凭据；「清空离线信息」删除本地凭据并恢复到分发初始状态。\n"
     "5. state.json 内含登录凭据，等同账号密码，切勿上传。界面日志为明文（含凭据），"
     "「导出日志」导出的反馈日志已脱敏，可直接发送。\n"
-    "6. 代理在状态栏右下角「网络」里切换：直连 / 跟随系统代理 / 手动指定，保存后即时生效；"
-    "只管辖启动器自身的出站请求，不含游戏进程流量。\n"
-    "7. 界面语言：点顶栏语言按钮可在中文与英文之间即时切换，设置会自动保存到 config.json。\n"
-    "8. 本作品仅供个人学习研究，禁止任何形式的商用；使用产生的一切法律纠纷与责任由使用者自行承担。"
+    "6. 界面语言：点顶栏语言按钮可在中文与英文之间即时切换，设置会自动保存到 config.json。\n"
+    "7. 本作品仅供个人学习研究，禁止任何形式的商用；使用产生的一切法律纠纷与责任由使用者自行承担。"
 )
 
 MESSAGES: dict[str, str] = {
@@ -25,6 +23,38 @@ MESSAGES: dict[str, str] = {
     "nav.help": "使用说明",
     "nav.lang_tooltip": "切换界面语言 / Switch language",
     "nav.tray": "托盘",
+    "nav.home": "启动主页",
+    "nav.mods": "模组",
+    "nav.settings": "设置",
+
+    # ---------------- 主页账号状态 / 模组页 / 设置页 ----------------
+    "home.account_title": "账号状态",
+    "home.account_logged_in": "已保存本地凭据：{nickname}",
+    "home.account_not_logged_in": "未登录（请扫码登录或账密登录）",
+    "home.account_guid": "GUID: {guid}",
+
+    "mods.title": "模组管理",
+    "mods.patch_status_label": "主程序接口补丁",
+    "mods.patch_status_unpatched": "未打补丁",
+    "mods.patch_status_coming_soon": "即将支持（模组加载器后端开发中）",
+    "mods.open_user_dir": "打开外部 Mod 目录",
+    "mods.open_user_dir_log": "[*] 打开外部 Mod 目录: {path}",
+    "mods.open_user_dir_err": "[x] 打开外部 Mod 目录失败：{err}",
+    "mods.empty_title": "暂无已加载模组",
+    "mods.empty_desc": "模组加载器后端（modloader）准备中；未来可在此开关内置与外部 Mod 并配置独立参数。",
+    "mods.card_no_params": "暂无可配置参数",
+
+    "settings.title": "设置",
+    "settings.section_game": "游戏目录与设备信息",
+    "settings.section_appearance": "界面与语言",
+    "settings.section_tray": "系统托盘",
+    "settings.section_maintenance": "维护与还原",
+    "settings.language_label": "当前语言：{lang}",
+    "settings.tray_enable_label": "启用系统托盘（关闭窗口时询问隐藏到托盘）",
+    "settings.tray_confirm_label": "隐藏到托盘前弹窗确认",
+    "settings.restore_exe_btn": "一键还原纯净 exe",
+    "settings.restore_exe_hint": "从 backups 还原未打补丁的原始游戏主程序（模组加载器就绪后启用）",
+    "settings.restore_exe_unavailable": "[!] 模组加载器尚未就绪，当前无需还原纯净 exe",
 
     # ---------------- 按钮通用 ----------------
     "btn.launch": "启动游戏",
@@ -45,7 +75,6 @@ MESSAGES: dict[str, str] = {
     "btn.save": "保存",
     "btn.close": "关闭",
     "btn.quit": "退出",
-    "btn.minimize": "最小化",
     "btn.hide": "隐藏",
 
     # ---------------- 主界面面板 ----------------
@@ -57,9 +86,6 @@ MESSAGES: dict[str, str] = {
     "panel.path_unset": "未配置（获取离线信息 / 选择游戏路径）",
     "panel.exe_found": "✓ {exe} 存在",
     "panel.exe_missing": "✗ {exe} 缺失",
-    "panel.net_placeholder": "网络: —",
-    "panel.net_label": "网络: {target}",
-    "panel.net_failed": "网络: 解析失败",
 
     # ---------------- 通用状态词 ----------------
     "word.found": "存在",
@@ -69,7 +95,6 @@ MESSAGES: dict[str, str] = {
     "word.missing_mark": "缺失 ✗",
     "word.yes": "有",
     "word.no": "无",
-    "word.direct": "直连",
     "word.qr_expired": "已过期",
     "word.qr_closed": "已关闭",
 
@@ -135,17 +160,6 @@ MESSAGES: dict[str, str] = {
     "dlg.captcha.drag_hint": "也可以直接在左侧图上按住拖动旋转",
     "dlg.captcha.need_one_point": "至少点选一个位置",
 
-    "dlg.net.title": "网络设置",
-    "dlg.net.route_heading": "网络路径",
-    "dlg.net.mode_direct": "直连（默认；显式锁定，忽略系统代理与环境变量）",
-    "dlg.net.mode_system": "跟随系统代理（WinINET / PAC / WPAD）",
-    "dlg.net.mode_manual": "手动指定代理",
-    "dlg.net.proxy_url": "代理地址（手动模式，如 http://127.0.0.1:7890 / socks5://127.0.0.1:1080）",
-    "dlg.net.bypass": "绕过表（分号分隔，支持 * 通配；留空表示不绕过）",
-    "dlg.net.username": "用户名",
-    "dlg.net.password": "密码",
-    "dlg.net.auth_note": "代理账号/密码（可选，仅手动模式；明文存于 config.json）",
-
     "dlg.reset.body": (
         "将删除本地凭据(state.json)与运行时产物, 恢复到分发初始状态。\n"
         "下次启动需重新扫码登录。确定继续?"
@@ -161,12 +175,6 @@ MESSAGES: dict[str, str] = {
         "确定启用托盘模式吗？"
     ),
     "dlg.tray.balloon_enabled": "托盘模式已启用 —— 关闭窗口将先询问",
-    "dlg.tray.minimize_title": "最小化到任务栏",
-    "dlg.tray.minimize_body": (
-        "将把窗口最小化到任务栏，程序继续在后台运行。\n"
-        "正在执行的任务与游戏会话不会中断。\n\n"
-        "也可以直接点「退出」关闭启动器。"
-    ),
     "dlg.tray.hide_title": "隐藏到托盘",
     "dlg.tray.hide_body": (
         "将把窗口隐藏到托盘，程序继续在后台运行。\n"
@@ -204,15 +212,10 @@ MESSAGES: dict[str, str] = {
     "gui.log.pump_error": "[x] 内部泵异常（已恢复）：{err}",
     "gui.log.pipe_session_start": "[+] 检测到游戏管道会话 —— 游戏运行中",
     "gui.log.pipe_session_end": "[*] 游戏管道会话结束",
-    "gui.log.route_resolve_err": "[!] 网络路径解析失败：{err}",
-    "gui.log.route_changed": "[*] 网络路径变化: {label}（{source}）",
-    "gui.log.route_info": "[*] 网络路径: {source} → {detail}",
     "gui.log.dialog_open_err": "[!] 对话框打开失败（可能已有一个在开）：{err}",
     "gui.log.captcha_decode_err": "[x] 验证码图片解码失败: {err}",
     "gui.log.captcha_no_scene": "[x] 缺少场景图 m_url，无法显示",
     "gui.log.captcha_unknown_type": "[x] 未知验证码类型：{kind}",
-    "gui.log.manual_proxy_empty": "[!] 手动模式需要填代理地址 —— 已按直连处理",
-    "gui.log.net_saved": "[*] 网络设置已保存并即时生效",
     "gui.log.github_unconfigured": "[!] GitHub 地址未配置 —— config.json → gui.github_url",
     "gui.log.github_open": "[*] 打开 GitHub: {url}",
     "gui.log.task_busy": "[!] 已有任务在运行, 请先停止",
@@ -222,7 +225,6 @@ MESSAGES: dict[str, str] = {
     "gui.log.state_read_err": "[dbg]   state.json 读取失败: {err}",
     "gui.log.precond_header": "[*] 前置条件检查:",
     "gui.log.precond_root_unset": "未配置(先获取离线信息)",
-    "gui.log.preflight": "[{mark}] 网络预检: {detail}",
     "gui.log.renew_no_creds": "[x] 无本地凭据 —— 续期无从谈起, 请点『扫码登录』完成首次登录",
     "gui.log.renew_ok_saved": "[+] 静默续期成功 (新凭据已写回 state.json)",
     "gui.log.renew_expired": (
@@ -300,9 +302,7 @@ MESSAGES: dict[str, str] = {
     "gui.log.tray_enabled": "[*] 托盘模式已启用：关闭窗口将先询问，再决定是否隐藏",
     "gui.log.tray_icon_err": "[!] 托盘图标注册失败（Shell_NotifyIcon 返回失败），系统托盘里不会出现图标",
     "gui.log.tray_wine_warn": "[!] Wine/Proton 下托盘图标依赖 Wine 的系统托盘桥接，KDE Plasma 等桌面上常常看不到图标",
-    "gui.log.tray_minimize_mode": "[*] 关闭窗口时将最小化到任务栏而不是隐藏，避免窗口找不回来（config.json → gui.tray_hide_mode）",
     "gui.log.tray_disabled": "[*] 托盘模式已关闭：关闭窗口将直接退出",
-    "gui.log.minimized_to_taskbar": "[*] 已最小化到任务栏 —— 程序仍在后台运行，游戏会话保持",
     "gui.log.hidden_to_tray": "[*] 已隐藏到托盘 —— 程序仍在后台运行，游戏会话保持",
     "gui.log.lang_switched_en": "[*] 界面语言已切换为英文",
     "gui.log.lang_switched_zh": "[*] 界面语言已切换为中文",
@@ -350,47 +350,12 @@ MESSAGES: dict[str, str] = {
     "cfg.not_found": "未找到 config.json：{path}",
     "cfg.read_err": "读取 config.json 异常：{err!r}",
 
-    # ---------------- czn_lite.py：网络路径 ----------------
-    "net.winhttp_unavail": "winhttp 不可用",
-    "net.winhttp_open_err": "WinHttpOpen 失败",
-    "net.no_autoproxy": "无可用的自动代理配置",
-    "net.get_proxy_err": "WinHttpGetProxyForUrl 失败(err={code})",
-    "net.eval_ok": "按 URL 求值成功",
-    "net.pac_wpad_direct": "PAC/WPAD 判定直连",
-    "net.eval_err": "求值异常 {err}",
-    "net.src.system": "系统代理",
-    "net.src.wininet": "系统(WinINET)",
-    "net.src.pac": "系统(PAC)",
-    "net.src.wpad": "系统(WPAD)",
-    "net.src.override": "按域名覆盖",
-    "net.src.manual": "手动代理",
-    "net.src.default_direct": "默认直连",
-    "net.dtl.sys_disabled": "配置里关掉了系统代理读取 → 直连",
-    "net.dtl.sys_unreadable": "读不到系统代理配置 → 直连",
-    "net.dtl.pac_failed": "PAC 求值失败（{note}）→ 直连",
-    "net.dtl.pac_direct": "PAC 判定直连",
-    "net.dtl.wpad_direct": "WPAD 判定直连",
-    "net.dtl.sys_not_enabled": "系统未启用代理 → 直连",
-    "net.dtl.sys_bypass": "命中系统绕过表 → 直连",
-    "net.dtl.host_direct": "{host} → 直连",
-    "net.dtl.manual_empty": "network.manual_url 为空 → 直连",
-    "net.dtl.manual_bypass": "命中 manual_bypass → 直连",
-    "net.dtl.sys_changed": "系统代理判定变化: {old} → {new}",
-    "net.preflight_ok": "预检通过（{target}，{ms}ms）",
-    "net.preflight_err": "预检失败（{target}）：{err}",
-    "net.summary_err": "网络：解析失败（{err}）",
-    "net.summary_ok": "网络：{target}（{source}）",
-
     # ---------------- czn_lite.py：会话与反馈日志 ----------------
     "report.session_header": "CZN Launcher Lite 会话日志（已脱敏）\n",
     "report.session_meta": "启动 {time} | 版本 {version} | 脱敏 {redaction}\n",
     "report.unspecified": "(未标注)",
     "report.redact_off": "关（明文）",
     "report.redact_on": "开",
-    "report.disabled": "(未启用)",
-    "report.none": "(无)",
-    "report.read_failed": "(读取失败)",
-    "report.not_set": "(未设置)",
     "report.title": "CZN Launcher Lite 反馈日志",
     "report.generated_at": "生成时间 : {time}",
     "report.version": "版本     : {version}",
