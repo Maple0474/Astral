@@ -1,12 +1,13 @@
-/* ==== SKINUNLOCKER-BEGIN 0.3.0-alpha ==== */
+/* ==== SKINUNLOCKER-BEGIN 0.4.0-alpha ==== */
 /* Experimental Strategy-2 SkinUnlocker:
  *   1. Probe mode (probe_mode=true): 100% read-only DB catalog, symbol, and NetQuery capture.
  *   2. Active mode (!probe_mode && active_unlock):
  *      - Fail-closed gate: requires Network.prototype.query + NetQueryHandle.prototype.oncomplete hooked.
  *      - Injects synthetic ITEM_CHAR_SKIN / ITEM_CARD_SKIN ownership on item/get_item_list.
- *      - Intercepts skin-equip RPCs locally (never sends unowned equip RPCs to server).
+ *      - Intercepts character/set_char_skin & card_skin/(un)equip_card_skin RPCs locally.
+ *      - Returns a NetQueryHandle-compatible thenable (.promise() + then/catch) fake response.
+ *      - Hydrates live character entities on load/user and mutates live objects + CombatantSkinUtil / CardSkinUtil.
  *      - Persists equipped charSkins / cardSkins solely in local skin_unlocker_config.json.
- *      - Overrides CombatantSkinUtil / CardSkinUtil and sync payloads from local config.
  */
 (function () {
   'use strict';
@@ -16,7 +17,7 @@
   G.__CZN_SKINUNLOCKER_INSTALLED__ = true;
 
   var MOD_ID = 'skinunlocker';
-  var VERSION = '0.3.0-alpha';
+  var VERSION = '0.4.0-alpha';
   var CONFIG_FILE = 'skin_unlocker_config.json';
   var CATALOG_FILE = 'skin_unlocker_catalog.json';
   var SYMBOLS_FILE = 'skin_unlocker_symbols.json';
@@ -27,9 +28,9 @@
   var TARGETED_GLOBAL_RE = /(skin|costume|condition|account|userdata|inventory|combatant|card_skin|cardskin)/i;
   var KEY_CLASS_RE = /^(Account|UserData|UserInfo|Condition|Skin|ItemManager|Inventory)/i;
   var SKIN_PACKET_RE = /^Packet_To[SC]_.*(Skin|Char|Card|Item|Lobby|Account|User)/i;
-  var NET_WATCH_RE = /(skin|costume|char|combatant|card|equip|lobby|account|login|sync|item|inven|shop)/i;
+  var NET_WATCH_RE = /(skin|costume|char|combatant|card|equip|lobby|account|login|sync|item|inven|shop|load|user)/i;
   var SKIN_EQUIP_CMD_RE = /(?:skin|costume).*(?:equip|set|change|wear|apply|select|update|save|unequip|clear)|(?:equip|set|change|wear|apply|select|update|save|unequip|clear).*(?:skin|costume)/i;
-  var READONLY_SUBCMD_RE = /^(get_list|get_item_list|lobby_update|history|gacha_run|get_state|get_visit_list|load_sort_setting|sync_mission)$/i;
+  var READONLY_SUBCMD_RE = /^(get_list|get_item_list|lobby_update|history|gacha_run|get_state|get_visit_list|load_sort_setting|sync_mission|user|touch_to_start|client_resdb_override)$/i;
   var SKIN_PARAM_KEY_RE = /^(skin_id|combatant_skin_id|char_skin_id|card_skin_id|skin_model_id|model_id|costume_id)$/i;
   var OWNERSHIP_METHOD_RE = /^(has|is|check|getOwned|canEquip|isUnlocked).*Skin/i;
   var FN_PROTO_SKIP = { call: 1, apply: 1, bind: 1, toString: 1, constructor: 1 };
@@ -63,6 +64,10 @@
     inSkinConfirmDepth: 0,
     inCardSkinEquipDepth: 0,
     lastConfirmTs: 0,
+    loggedRealQueryRet: false,
+    loggedCharEntityKeys: false,
+    liveCharRefs: {},
+    liveCharDefaults: {},
     uiContext: {
       charId: '',
       skinId: '',
@@ -76,7 +81,7 @@
   };
 
   var catalog = {
-    version: 3,
+    version: 4,
     generatedAt: 0,
     tables: {},
     skinById: {},
@@ -109,6 +114,10 @@
     networkMod: null,
     resdbMod: null
   };
+
+  function isObjOrFn(v) {
+    return !!v && (typeof v === 'object' || typeof v === 'function');
+  }
 
   function safeType(err) {
     try {
@@ -216,9 +225,18 @@
   function normalizeConfigObj(raw) {
     var src = raw && typeof raw === 'object' ? raw : {};
     var rules = src.customRules && typeof src.customRules === 'object' ? src.customRules : {};
+    var cleanCharSkins = {};
+    if (src.charSkins && typeof src.charSkins === 'object') {
+      var cks = Object.keys(src.charSkins);
+      for (var i = 0; i < cks.length; i++) {
+        var k = cks[i];
+        var v = src.charSkins[k];
+        if (Number(k) >= 1000 && v) cleanCharSkins[k] = String(v);
+      }
+    }
     return {
       version: 1,
-      charSkins: src.charSkins && typeof src.charSkins === 'object' ? src.charSkins : {},
+      charSkins: cleanCharSkins,
       cardSkins: src.cardSkins && typeof src.cardSkins === 'object' ? src.cardSkins : {},
       customRules: {
         blockCmdPatterns: Array.isArray(rules.blockCmdPatterns) ? rules.blockCmdPatterns : [],
@@ -254,18 +272,43 @@
     localCfg.charSkins = {};
     localCfg.cardSkins = {};
     saveConfig();
+    var cids = Object.keys(state.liveCharRefs);
+    for (var i = 0; i < cids.length; i++) {
+      applyLocalCharSkinToLiveObjects(cids[i], '');
+    }
     log('CFG cleared local charSkins/cardSkins');
     return true;
+  }
+
+  function applyLocalCharSkinToLiveObjects(charId, skinId) {
+    var list = state.liveCharRefs[String(charId)];
+    if (!list || !list.length) return 0;
+    var defVal = state.liveCharDefaults[String(charId)];
+    var targetVal = skinId ? String(skinId) : (defVal !== undefined ? defVal : '');
+    var count = 0;
+    for (var i = 0; i < list.length; i++) {
+      var obj = list[i];
+      if (!obj || typeof obj !== 'object') continue;
+      if ('skin_model_id' in obj) { obj.skin_model_id = targetVal; count++; }
+      if ('skin_id' in obj) { obj.skin_id = targetVal; count++; }
+      if ('equip_skin_id' in obj) { obj.equip_skin_id = targetVal; count++; }
+      if ('costume_id' in obj) { obj.costume_id = targetVal; count++; }
+    }
+    return count;
   }
 
   function setCharSkin(charId, skinId) {
     if (charId === undefined || charId === null || charId === '') return false;
     var key = String(charId);
+    if (isNaN(Number(key)) || Number(key) < 1000) return false;
     var val = skinId === undefined || skinId === null ? '' : String(skinId).trim();
-    if (!val || val === '0' || val === 'none' || val === 'default' || val === key) {
+    var unequip = !val || val === '0' || val === 'none' || val === 'default' || val === key;
+    if (unequip) {
       delete localCfg.charSkins[key];
+      applyLocalCharSkinToLiveObjects(key, '');
     } else {
       localCfg.charSkins[key] = val;
+      applyLocalCharSkinToLiveObjects(key, val);
     }
     saveConfig();
     return true;
@@ -417,7 +460,7 @@
       var val;
       try { val = G[k]; } catch (_e2) { val = undefined; }
       var item = { name: k, type: typeof val };
-      if (val && (typeof val === 'object' || typeof val === 'function')) {
+      if (isObjOrFn(val)) {
         var surf = collectMemberSurface(val, false);
         item.methods = surf.methods.slice(0, 40);
         item.props = surf.props.slice(0, 25);
@@ -604,11 +647,27 @@
       ' cardSkinItems=' + Object.keys(catalog.cardSkinItemIds).length);
   }
 
+  function extractCharIdValue(v) {
+    if (v === undefined || v === null) return '';
+    if (typeof v === 'number' || typeof v === 'string') {
+      var n = Number(v);
+      return (!isNaN(n) && n >= 1000) ? String(v) : '';
+    }
+    if (typeof v === 'object') {
+      var cand = v.char_res_id !== undefined ? v.char_res_id : (v.res_id !== undefined ? v.res_id : (v.char_base_id !== undefined ? v.char_base_id : (v.link_char_base_id !== undefined ? v.link_char_base_id : (v.char_id !== undefined ? v.char_id : (v.combatant_id !== undefined ? v.combatant_id : v.id)))));
+      if (cand !== undefined && cand !== null) {
+        var cn = Number(cand);
+        if (!isNaN(cn) && cn >= 1000) return String(cand);
+      }
+    }
+    return '';
+  }
+
   function extractIdValue(v) {
     if (v === undefined || v === null) return '';
     if (typeof v === 'number' || typeof v === 'string') return String(v);
     if (typeof v === 'object') {
-      var cand = v.res_id !== undefined ? v.res_id : (v.char_base_id !== undefined ? v.char_base_id : (v.link_char_base_id !== undefined ? v.link_char_base_id : (v.char_id !== undefined ? v.char_id : (v.combatant_id !== undefined ? v.combatant_id : v.id))));
+      var cand = v.res_id !== undefined ? v.res_id : (v.char_res_id !== undefined ? v.char_res_id : (v.char_base_id !== undefined ? v.char_base_id : (v.link_char_base_id !== undefined ? v.link_char_base_id : (v.char_id !== undefined ? v.char_id : (v.combatant_id !== undefined ? v.combatant_id : v.id)))));
       if (cand !== undefined && cand !== null) return String(cand);
     }
     return '';
@@ -618,9 +677,9 @@
     var p = params && typeof params === 'object' ? params : {};
     var c = String(cmd || '');
     var sub = p.cmd !== undefined ? String(p.cmd) : '';
-    var charId = p.char_id !== undefined ? p.char_id : (p.combatant_id !== undefined ? p.combatant_id : (p.character_id !== undefined ? p.character_id : (p.hero_id !== undefined ? p.hero_id : (p.char_res_id !== undefined ? p.char_res_id : (p.res_id !== undefined ? p.res_id : null)))));
+    var charId = p.char_res_id !== undefined ? p.char_res_id : (p.char_id !== undefined ? p.char_id : (p.combatant_id !== undefined ? p.combatant_id : (p.character_id !== undefined ? p.character_id : (p.hero_id !== undefined ? p.hero_id : (p.res_id !== undefined ? p.res_id : null)))));
     var cardId = p.card_id !== undefined ? p.card_id : (p.card_res_id !== undefined ? p.card_res_id : null);
-    var skinId = p.skin_id !== undefined ? p.skin_id : (p.card_skin_id !== undefined ? p.card_skin_id : (p.combatant_skin_id !== undefined ? p.combatant_skin_id : (p.char_skin_id !== undefined ? p.char_skin_id : (p.skin_model_id !== undefined ? p.skin_model_id : (p.model_id !== undefined ? p.model_id : (p.costume_id !== undefined ? p.costume_id : (p.item_id !== undefined ? p.item_id : null)))))));
+    var skinId = p.skin_model_id !== undefined ? p.skin_model_id : (p.skin_id !== undefined ? p.skin_id : (p.card_skin_id !== undefined ? p.card_skin_id : (p.combatant_skin_id !== undefined ? p.combatant_skin_id : (p.char_skin_id !== undefined ? p.char_skin_id : (p.model_id !== undefined ? p.model_id : (p.costume_id !== undefined ? p.costume_id : (p.item_id !== undefined ? p.item_id : null)))))));
 
     if (skinId !== null && catalog.charSkinItemIds[String(skinId)]) {
       skinId = catalog.charSkinItemIds[String(skinId)];
@@ -632,9 +691,9 @@
       if (targetCard) return { kind: 'card', targetId: targetCard, skinId: targetCardSkin };
     }
 
-    if (charId !== null) {
+    if (charId !== null && Number(charId) >= 1000) {
       var resolvedSkin = skinId !== null ? String(skinId) : state.uiContext.skinId;
-      return { kind: 'char', targetId: String(charId), skinId: resolvedSkin || '0' };
+      return { kind: 'char', targetId: String(charId), skinId: resolvedSkin || '' };
     }
 
     if (skinId !== null && catalog.skinById[String(skinId)]) {
@@ -644,8 +703,8 @@
       }
     }
 
-    if (state.uiContext.charId) {
-      return { kind: 'char', targetId: state.uiContext.charId, skinId: state.uiContext.skinId || '0' };
+    if (state.uiContext.charId && Number(state.uiContext.charId) >= 1000) {
+      return { kind: 'char', targetId: state.uiContext.charId, skinId: state.uiContext.skinId || '' };
     }
     return null;
   }
@@ -673,6 +732,10 @@
 
     if (c === 'shop' || READONLY_SUBCMD_RE.test(sub)) {
       return false;
+    }
+
+    if (c === 'character' && (sub === 'set_char_skin' || sub === 'equip_char_skin' || sub === 'unequip_char_skin')) {
+      return true;
     }
 
     if (c === 'card_skin' && (sub === 'equip_card_skin' || sub === 'unequip_card_skin')) {
@@ -710,6 +773,7 @@
       local_skin_unlocker: true,
       service_server_time: Math.floor(Date.now() / 1000),
       reset_resp: {},
+      qid: 0,
       value: {}
     };
     if (cmd === 'card_skin' || sub === 'equip_card_skin' || sub === 'unequip_card_skin') {
@@ -721,32 +785,61 @@
       resp.card_skin_equip_entities = ent;
     }
     if (intent && intent.kind === 'char') {
-      resp.value.char_id = intent.targetId;
-      resp.value.skin_id = intent.skinId;
+      var cidNum = Number(intent.targetId);
+      var appliedSkin = localCfg.charSkins[intent.targetId] || '';
+      resp.char_res_id = isNaN(cidNum) ? intent.targetId : cidNum;
+      resp.skin_model_id = appliedSkin;
+      resp.value.char_res_id = resp.char_res_id;
+      resp.value.char_id = resp.char_res_id;
+      resp.value.skin_model_id = appliedSkin;
+      resp.value.skin_id = appliedSkin;
+      var liveList = state.liveCharRefs[intent.targetId];
+      if (liveList && liveList.length && liveList[0]) {
+        resp.character = liveList[0];
+        resp.char_info = liveList[0];
+      }
     } else if (intent && intent.kind === 'card') {
       resp.value.card_id = intent.targetId;
-      resp.value.card_skin_id = intent.skinId;
+      resp.value.card_skin_id = localCfg.cardSkins[intent.targetId] || '';
     }
     return resp;
   }
 
-  function resolveFakeAsync(handleOrNull, args, resp) {
+  function resolveFakeAsync(cmd, params, handleOrNull, args, resp) {
+    var p = Promise.resolve(resp);
     try {
       for (var i = 0; i < args.length; i++) {
         if (typeof args[i] === 'function') {
-          try {
-            var fn = args[i];
-            setTimeout(function () { try { fn(resp, true); } catch (_e) {} }, 0);
-          } catch (_e2) {}
+          (function (cb) {
+            setTimeout(function () { try { cb(resp, true); } catch (_e) {} }, 0);
+          })(args[i]);
         }
       }
       if (handleOrNull && typeof handleOrNull.oncomplete === 'function') {
         setTimeout(function () {
-          try { handleOrNull.oncomplete(resp, true); } catch (_e3) {}
+          try { handleOrNull.oncomplete(resp, true); } catch (_e2) {}
         }, 0);
       }
-    } catch (_e4) {}
-    return Promise.resolve(resp);
+    } catch (_e3) {}
+
+    if (handleOrNull) return p;
+
+    var fakeHandle = {
+      qid: 0,
+      cmd: cmd,
+      params: params,
+      seqnum: 0,
+      deferrable: false,
+      hasSeqnum: function () { return false; },
+      assignSeqnum: function () {},
+      checkin: function () { return p; },
+      oncomplete: function () {},
+      promise: function () { return p; },
+      then: function (onFulfilled, onRejected) { return p.then(onFulfilled, onRejected); },
+      catch: function (onRejected) { return p.catch(onRejected); },
+      finally: function (onFinally) { return p.finally(onFinally); }
+    };
+    return fakeHandle;
   }
 
   function injectSyntheticSkinItems(resp) {
@@ -790,14 +883,40 @@
     log('NET injected synthetic skin items=' + injected + ' realOwned=' + JSON.stringify(realOwned));
   }
 
-  function hydrateSyncPayload(cmd, subCmd, resp) {
-    if (!resp || typeof resp !== 'object' || !isActiveAllowed()) return;
+  function registerLiveCharObject(obj) {
+    if (!obj || typeof obj !== 'object') return false;
+    var rawId = obj.res_id !== undefined ? obj.res_id : (obj.char_res_id !== undefined ? obj.char_res_id : obj.char_id);
+    if (rawId === undefined || rawId === null) return false;
+    var numId = Number(rawId);
+    if (isNaN(numId) || numId < 1000) return false;
+    var hasSkinKey = ('skin_model_id' in obj) || ('skin_id' in obj) || ('equip_skin_id' in obj) || ('costume_id' in obj);
+    if (!hasSkinKey) return false;
 
-    if (cmd === 'item' && subCmd === 'get_item_list') {
+    var key = String(rawId);
+    if (!state.loggedCharEntityKeys) {
+      state.loggedCharEntityKeys = true;
+      log('NET charEntity keys=' + safeStringify(Object.keys(obj), 320));
+    }
+    if (!state.liveCharRefs[key]) state.liveCharRefs[key] = [];
+    if (state.liveCharRefs[key].indexOf(obj) < 0) {
+      state.liveCharRefs[key].push(obj);
+    }
+    if (state.liveCharDefaults[key] === undefined) {
+      if ('skin_model_id' in obj) state.liveCharDefaults[key] = obj.skin_model_id;
+      else if ('skin_id' in obj) state.liveCharDefaults[key] = obj.skin_id;
+      else if ('equip_skin_id' in obj) state.liveCharDefaults[key] = obj.equip_skin_id;
+    }
+    return true;
+  }
+
+  function hydrateSyncPayload(cmd, subCmd, resp) {
+    if (!resp || typeof resp !== 'object') return;
+
+    if (cmd === 'item' && subCmd === 'get_item_list' && isActiveAllowed()) {
       injectSyntheticSkinItems(resp);
     }
 
-    if (cmd === 'card_skin' && subCmd === 'get_list') {
+    if (cmd === 'card_skin' && subCmd === 'get_list' && isActiveAllowed()) {
       if (!resp.card_skin_equip_entities || typeof resp.card_skin_equip_entities !== 'object') {
         resp.card_skin_equip_entities = {};
       }
@@ -813,36 +932,48 @@
     }
 
     var applied = 0;
-    function walk(node, depth) {
+    var captured = 0;
+    function walk(node, depth, parentKey) {
       if (!node || typeof node !== 'object' || depth > 4) return;
       if (Array.isArray(node)) {
-        for (var i = 0; i < node.length && i < 200; i++) {
+        for (var i = 0; i < node.length && i < 300; i++) {
           var item = node[i];
           if (item && typeof item === 'object') {
             if (!state.userId && item.user_id) state.userId = String(item.user_id);
-            var cid = item.char_id !== undefined ? item.char_id : (item.combatant_id !== undefined ? item.combatant_id : item.res_id);
-            if (cid !== undefined && localCfg.charSkins[String(cid)] !== undefined && ('skin_id' in item || 'equip_skin_id' in item || 'skin_model_id' in item)) {
-              var want = localCfg.charSkins[String(cid)];
-              if ('skin_id' in item) item.skin_id = want;
-              if ('equip_skin_id' in item) item.equip_skin_id = want;
-              if ('skin_model_id' in item) item.skin_model_id = want;
-              applied++;
+            if (registerLiveCharObject(item)) {
+              captured++;
+              var cid = String(item.res_id !== undefined ? item.res_id : (item.char_res_id !== undefined ? item.char_res_id : item.char_id));
+              if (isActiveAllowed() && localCfg.charSkins[cid]) {
+                applied += applyLocalCharSkinToLiveObjects(cid, localCfg.charSkins[cid]);
+              }
+            } else if (parentKey && /char|combatant|unit/i.test(parentKey) && i === 0 && !state.loggedCharEntityKeys) {
+              var sampleCid = item.res_id !== undefined ? item.res_id : (item.char_res_id !== undefined ? item.char_res_id : item.char_id);
+              if (sampleCid && Number(sampleCid) >= 1000) {
+                log('NET charCandidate(' + parentKey + ') keys=' + safeStringify(Object.keys(item), 320));
+              }
             }
           }
         }
         return;
       }
+      if (registerLiveCharObject(node)) {
+        captured++;
+        var singleCid = String(node.res_id !== undefined ? node.res_id : (node.char_res_id !== undefined ? node.char_res_id : node.char_id));
+        if (isActiveAllowed() && localCfg.charSkins[singleCid]) {
+          applied += applyLocalCharSkinToLiveObjects(singleCid, localCfg.charSkins[singleCid]);
+        }
+      }
       var ks = Object.keys(node);
       for (var j = 0; j < ks.length; j++) {
         var k = ks[j];
         if (k === 'charSkins' || k === 'local_skin_unlocker' || k === 'items') continue;
-        walk(node[k], depth + 1);
+        walk(node[k], depth + 1, k);
       }
     }
-    try { walk(resp, 0); } catch (_e) {}
-    if (applied > 0) {
+    try { walk(resp, 0, ''); } catch (_e) {}
+    if (applied > 0 || captured > 0) {
       state.hydratedFromSync += applied;
-      log('NET hydrated local charSkins into sync response: count=' + applied);
+      log('NET sync scan cmd=' + cmd + '/' + subCmd + ' capturedChars=' + captured + ' hydratedFields=' + applied);
     }
   }
 
@@ -895,10 +1026,19 @@
         state.blockedCount++;
         var fakeResp = buildFakeLocalResponse(cmd, params, intent);
         log('BLOCKED-LOCAL [' + label + '] cmd=' + cmd + (subCmd ? ' sub=' + subCmd : '') + ' params=' + safeStringify(params, 260) + ' saved=' + safeStringify(intent, 140));
-        return resolveFakeAsync(handle, arguments, fakeResp);
+        return resolveFakeAsync(cmd, params, handle, arguments, fakeResp);
       }
 
-      return orig.apply(this, arguments);
+      var realRet = orig.apply(this, arguments);
+      if (isPrimaryQuery && !state.loggedRealQueryRet) {
+        state.loggedRealQueryRet = true;
+        var retKeys = isObjOrFn(realRet) ? Object.keys(realRet).slice(0, 16) : [];
+        log('NET query realRet type=' + typeof realRet +
+          ' hasThen=' + (!!realRet && typeof realRet.then === 'function') +
+          ' hasPromise=' + (!!realRet && typeof realRet.promise === 'function') +
+          ' keys=' + JSON.stringify(retKeys));
+      }
+      return realRet;
     };
 
     wrapped.__suSendHooked = true;
@@ -1019,9 +1159,41 @@
     }
   }
 
+  function scanSkinUIContext(uiInst, methodName, args) {
+    try {
+      if (!uiInst || typeof uiInst !== 'object') return;
+      var ks = Object.keys(uiInst);
+      if (!state.uiContext.sampledFields) {
+        state.uiContext.sampledFields = true;
+        log('UI PageCharacterInfoSkinUI keys=' + safeStringify(ks.slice(0, 60), 360));
+      }
+      var directCid = extractCharIdValue(uiInst._charData || uiInst.charData || uiInst._combatant || uiInst.combatant || uiInst._charResId || uiInst.charResId || uiInst._selectedCharId || uiInst._curCharId);
+      if (directCid) state.uiContext.charId = directCid;
+
+      var directSid = extractIdValue(uiInst._selectedSkin || uiInst.selectedSkin || uiInst._selectedSkinId || uiInst.selectedSkinId || uiInst._skinId || uiInst.skinId || uiInst._selectSkinId || uiInst.selectSkinId);
+      if (directSid && catalog.skinById[directSid]) state.uiContext.skinId = directSid;
+
+      for (var i = 0; i < ks.length; i++) {
+        var v = uiInst[ks[i]];
+        if (typeof v === 'string' && catalog.skinById[v]) {
+          state.uiContext.skinId = v;
+        } else if (v && typeof v === 'object') {
+          var subCid = extractCharIdValue(v);
+          if (subCid && !state.uiContext.charId) state.uiContext.charId = subCid;
+          if (typeof v.skin_model_id === 'string' && catalog.skinById[v.skin_model_id]) {
+            state.uiContext.skinId = v.skin_model_id;
+          }
+        }
+      }
+      if (methodName === 'selectIndex' && typeof args[0] === 'number') {
+        state.uiContext.slotIndex = args[0];
+      }
+    } catch (_e) {}
+  }
+
   function hookSkinUIAndUtils() {
     var SkinUICls = G.PageCharacterInfoSkinUI;
-    if (SkinUICls && SkinUICls.prototype) {
+    if (isObjOrFn(SkinUICls) && SkinUICls.prototype) {
       var uiProto = SkinUICls.prototype;
       var trackMethods = ['selectCombatant', 'selectIndex', 'refreshSelection', 'buildSkinSlots'];
       for (var ti = 0; ti < trackMethods.length; ti++) {
@@ -1030,17 +1202,7 @@
           var origFn = uiProto[mn];
           var wrappedFn = function () {
             var r = origFn.apply(this, arguments);
-            try {
-              if (!state.uiContext.sampledFields) {
-                state.uiContext.sampledFields = true;
-                log('UI PageCharacterInfoSkinUI keys=' + safeStringify(Object.keys(this || {}).slice(0, 40), 300));
-              }
-              var cid = extractIdValue(this && (this._charData || this.charData || this._combatant || this.combatant || this._charResId || this.charResId || this._selectedCharId || arguments[0]));
-              if (cid) state.uiContext.charId = cid;
-              var sid = extractIdValue(this && (this._selectedSkin || this.selectedSkin || this._selectedSkinId || this.selectedSkinId || this._skinId || this.skinId));
-              if (sid) state.uiContext.skinId = sid;
-              if (typeof arguments[0] === 'number' && mn === 'selectIndex') state.uiContext.slotIndex = arguments[0];
-            } catch (_e) {}
+            scanSkinUIContext(this, mn, arguments);
             return r;
           };
           wrappedFn.__suTracked = true;
@@ -1051,25 +1213,20 @@
       if (typeof uiProto.onConfirm === 'function' && !uiProto.onConfirm.__suWrapped) {
         var origConfirm = uiProto.onConfirm;
         var wrappedConfirm = function () {
+          scanSkinUIContext(this, 'onConfirm', arguments);
           state.inSkinConfirmDepth++;
           state.lastConfirmTs = Date.now();
-          log('UI onConfirm entered char=' + state.uiContext.charId + ' skin=' + state.uiContext.skinId);
-          var prevBlocked = state.blockedCount;
+          log('UI onConfirm entered char=' + state.uiContext.charId + ' skin=' + state.uiContext.skinId + ' slot=' + state.uiContext.slotIndex);
           try {
             return origConfirm.apply(this, arguments);
           } finally {
             state.inSkinConfirmDepth = Math.max(0, state.inSkinConfirmDepth - 1);
-            if (isActiveAllowed() && state.blockedCount === prevBlocked && state.uiContext.charId && state.uiContext.skinId) {
-              setCharSkin(state.uiContext.charId, state.uiContext.skinId);
-              log('UI onConfirm fallback saved local char=' + state.uiContext.charId + ' skin=' + state.uiContext.skinId);
-            }
-            try {
-              var self = this;
-              setTimeout(function () {
-                try { if (self && typeof self.refreshSelection === 'function') self.refreshSelection(); } catch (_e1) {}
-                try { if (self && typeof self.refreshAppearance === 'function') self.refreshAppearance(); } catch (_e2) {}
-              }, 30);
-            } catch (_e3) {}
+            var self = this;
+            setTimeout(function () {
+              try { if (self && typeof self.refreshSelection === 'function') self.refreshSelection(); } catch (_e1) {}
+              try { if (self && typeof self.refreshAppearance === 'function') self.refreshAppearance(); } catch (_e2) {}
+              try { if (self && typeof self.refreshCombatantTab === 'function') self.refreshCombatantTab(); } catch (_e3) {}
+            }, 60);
           }
         };
         wrappedConfirm.__suWrapped = true;
@@ -1079,7 +1236,7 @@
     }
 
     var CardSkinUtil = G.CardSkinUtil;
-    if (CardSkinUtil && typeof CardSkinUtil === 'object') {
+    if (isObjOrFn(CardSkinUtil)) {
       if (typeof CardSkinUtil.isCardSkinOwned === 'function' && !CardSkinUtil.isCardSkinOwned.__suWrapped) {
         var origOwned = CardSkinUtil.isCardSkinOwned;
         var wrappedOwned = function (skinId) {
@@ -1131,9 +1288,9 @@
     }
 
     var CombatantSkinUtil = G.CombatantSkinUtil;
-    if (CombatantSkinUtil && typeof CombatantSkinUtil === 'object') {
-      var skinGetters = ['getUISkinId', 'getBattleSkin', 'getDirectionSkin', 'getBattleModel', 'resolveModelDataToken'];
-      for (var gi = 0; gi < skinGetters.length; gi++) {
+    if (isObjOrFn(CombatantSkinUtil)) {
+      var overrideSkinGetters = ['getUISkinId', 'getBattleSkin', 'getDirectionSkin', 'getBattleModel', 'resolveModelDataToken'];
+      for (var gi = 0; gi < overrideSkinGetters.length; gi++) {
         (function (mname) {
           if (typeof CombatantSkinUtil[mname] !== 'function' || CombatantSkinUtil[mname].__suWrapped) return;
           var origGetter = CombatantSkinUtil[mname];
@@ -1141,10 +1298,10 @@
             var origRes = origGetter.apply(this, arguments);
             if (!state.loggedArgShapes[mname]) {
               state.loggedArgShapes[mname] = true;
-              log('UI CombatantSkinUtil.' + mname + ' args=' + safeStringify(Array.prototype.slice.call(arguments, 0, 3), 200) + ' res=' + safeStringify(origRes, 120));
+              log('UI CombatantSkinUtil.' + mname + ' args=' + safeStringify(Array.prototype.slice.call(arguments, 0, 3), 240) + ' res=' + safeStringify(origRes, 140));
             }
             if (!isActiveAllowed()) return origRes;
-            var charId = extractIdValue(arguments[0]);
+            var charId = extractCharIdValue(arguments[0]);
             var localSkin = charId ? localCfg.charSkins[charId] : '';
             if (!localSkin) return origRes;
             if (origRes && typeof origRes === 'object' && refs.db && typeof refs.db.get === 'function') {
@@ -1156,12 +1313,30 @@
             if (mname === 'getBattleModel' || mname === 'resolveModelDataToken') {
               return localSkin;
             }
-            return typeof origRes === 'string' || origRes === undefined || origRes === null || origRes === '' ? localSkin : origRes;
+            return (typeof origRes === 'string' || origRes === undefined || origRes === null || origRes === '') ? localSkin : origRes;
           };
           wrappedGetter.__suWrapped = true;
           CombatantSkinUtil[mname] = wrappedGetter;
           state.spoofedTargets.push('CombatantSkinUtil.' + mname);
-        })(skinGetters[gi]);
+        })(overrideSkinGetters[gi]);
+      }
+
+      var observeGetters = ['getCutinAni', 'getBattleReadyAni', 'getUIEffectModel'];
+      for (var oi = 0; oi < observeGetters.length; oi++) {
+        (function (oname) {
+          if (typeof CombatantSkinUtil[oname] !== 'function' || CombatantSkinUtil[oname].__suObserved) return;
+          var origObs = CombatantSkinUtil[oname];
+          var wrappedObs = function () {
+            var res = origObs.apply(this, arguments);
+            if (!state.loggedArgShapes[oname]) {
+              state.loggedArgShapes[oname] = true;
+              log('UI CombatantSkinUtil.' + oname + ' args=' + safeStringify(Array.prototype.slice.call(arguments, 0, 3), 200) + ' res=' + safeStringify(res, 140));
+            }
+            return res;
+          };
+          wrappedObs.__suObserved = true;
+          CombatantSkinUtil[oname] = wrappedObs;
+        })(observeGetters[oi]);
       }
     }
   }
@@ -1180,7 +1355,7 @@
     hookSkinUIAndUtils();
 
     var charUtil = G.CharacterUtil;
-    if (charUtil && typeof charUtil === 'object') {
+    if (isObjOrFn(charUtil)) {
       if (typeof charUtil.getCardAnimation === 'function' && !charUtil.getCardAnimation.__suCardHooked) {
         var origCardAnim = charUtil.getCardAnimation;
         var wrappedCardAnim = function (cardId) {
@@ -1223,7 +1398,7 @@
   }
 
   function inspectMethodBodies(target, prefix, outMap) {
-    if (!target || (typeof target !== 'object' && typeof target !== 'function')) return;
+    if (!isObjOrFn(target)) return;
     var seen = {};
     var holders = [
       { obj: target, tag: prefix },
@@ -1285,7 +1460,7 @@
 
       if (TARGETED_GLOBAL_RE.test(k)) {
         var item = { name: k, type: typeof val };
-        if (val && (typeof val === 'object' || typeof val === 'function')) {
+        if (isObjOrFn(val)) {
           var surf = collectMemberSurface(val, true);
           item.methods = surf.methods;
           item.props = surf.props;
@@ -1298,7 +1473,7 @@
         targetedGlobals.push(item);
       }
 
-      if (val && (typeof val === 'object' || typeof val === 'function')) {
+      if (isObjOrFn(val)) {
         if (k === 'CombatantSkinUtil' || k === 'CardSkinUtil' || k === 'CharacterModel' || KEY_CLASS_RE.test(k)) {
           inspectMethodBodies(val, k, keyMethodBodies);
         }
@@ -1452,6 +1627,7 @@
         injectedSkinItemsCount: state.injectedSkinItemsCount,
         blockedCount: state.blockedCount,
         hydratedFromSync: state.hydratedFromSync,
+        liveCharsTracked: Object.keys(state.liveCharRefs),
         uiContext: state.uiContext,
         catalogSummary: state.catalogSummary,
         charSkins: localCfg.charSkins,
@@ -1469,4 +1645,4 @@
 
   log('READY version=' + state.version + ' probe_mode=' + opts.probe_mode + ' active_unlock=' + opts.active_unlock + ' log_all=' + opts.log_all_netquery);
 })();
-/* ==== SKINUNLOCKER-END 0.3.0-alpha ==== */
+/* ==== SKINUNLOCKER-END 0.4.0-alpha ==== */

@@ -2,7 +2,7 @@
   "id": "skinunlocker",
   "name": "SkinUnlocker 本地皮肤解锁 (实验性)",
   "author": "Astral",
-  "version": "0.3.0-alpha",
+  "version": "0.4.0-alpha",
   "description": "方案二独立测试模组：向客户端本地注入皮肤道具拥有权、通过多层 Fail-Closed 拦截阻断原生换装发包，并将穿戴记录仅保存在本地 skin_unlocker_config.json（测试时请关闭 SkinRender，并先用小号验证）。",
   "order": 60,
   "entry": "skinunlocker.js",
