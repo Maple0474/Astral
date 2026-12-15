@@ -1775,7 +1775,7 @@ class App:
 
     def _tray_on(self):
         try:
-            from tray_flet import TrayIcon
+            from ui.tray import TrayIcon
             self._tray_intents = queue.Queue()
             self._tray = TrayIcon(self._tray_intents,
                                   tooltip="CZN Launcher Lite",

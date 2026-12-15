@@ -23,6 +23,38 @@ MESSAGES: dict[str, str] = {
     "nav.help": "使用说明",
     "nav.lang_tooltip": "切换界面语言 / Switch language",
     "nav.tray": "托盘",
+    "nav.home": "启动主页",
+    "nav.mods": "模组",
+    "nav.settings": "设置",
+
+    # ---------------- 主页账号状态 / 模组页 / 设置页 ----------------
+    "home.account_title": "账号状态",
+    "home.account_logged_in": "已保存本地凭据：{nickname}",
+    "home.account_not_logged_in": "未登录（请扫码登录或账密登录）",
+    "home.account_guid": "GUID: {guid}",
+
+    "mods.title": "模组管理",
+    "mods.patch_status_label": "主程序接口补丁",
+    "mods.patch_status_unpatched": "未打补丁",
+    "mods.patch_status_coming_soon": "即将支持（模组加载器后端开发中）",
+    "mods.open_user_dir": "打开外部 Mod 目录",
+    "mods.open_user_dir_log": "[*] 打开外部 Mod 目录: {path}",
+    "mods.open_user_dir_err": "[x] 打开外部 Mod 目录失败：{err}",
+    "mods.empty_title": "暂无已加载模组",
+    "mods.empty_desc": "模组加载器后端（modloader）准备中；未来可在此开关内置与外部 Mod 并配置独立参数。",
+    "mods.card_no_params": "暂无可配置参数",
+
+    "settings.title": "设置",
+    "settings.section_game": "游戏目录与设备信息",
+    "settings.section_appearance": "界面与语言",
+    "settings.section_tray": "系统托盘",
+    "settings.section_maintenance": "维护与还原",
+    "settings.language_label": "当前语言：{lang}",
+    "settings.tray_enable_label": "启用系统托盘（关闭窗口时询问隐藏到托盘）",
+    "settings.tray_confirm_label": "隐藏到托盘前弹窗确认",
+    "settings.restore_exe_btn": "一键还原纯净 exe",
+    "settings.restore_exe_hint": "从 backups 还原未打补丁的原始游戏主程序（模组加载器就绪后启用）",
+    "settings.restore_exe_unavailable": "[!] 模组加载器尚未就绪，当前无需还原纯净 exe",
 
     # ---------------- 按钮通用 ----------------
     "btn.launch": "启动游戏",

@@ -35,6 +35,38 @@ MESSAGES: dict[str, str] = {
     "nav.help": "Help",
     "nav.lang_tooltip": "Switch language / 切换界面语言",
     "nav.tray": "Tray",
+    "nav.home": "Home",
+    "nav.mods": "Mods",
+    "nav.settings": "Settings",
+
+    # ---------------- Home account status / Mods / Settings ----------------
+    "home.account_title": "Account status",
+    "home.account_logged_in": "Credentials saved: {nickname}",
+    "home.account_not_logged_in": "Not logged in (use QR or Password login)",
+    "home.account_guid": "GUID: {guid}",
+
+    "mods.title": "Mods",
+    "mods.patch_status_label": "Executable interface patch",
+    "mods.patch_status_unpatched": "Unpatched",
+    "mods.patch_status_coming_soon": "Coming soon (modloader backend in progress)",
+    "mods.open_user_dir": "Open external Mods folder",
+    "mods.open_user_dir_log": "[*] Opening external Mods folder: {path}",
+    "mods.open_user_dir_err": "[x] Failed to open external Mods folder: {err}",
+    "mods.empty_title": "No mods loaded yet",
+    "mods.empty_desc": "The modloader backend is being prepared; built-in and external mods with per-mod parameters will appear here.",
+    "mods.card_no_params": "No configurable parameters",
+
+    "settings.title": "Settings",
+    "settings.section_game": "Game path & device info",
+    "settings.section_appearance": "Appearance & language",
+    "settings.section_tray": "System tray",
+    "settings.section_maintenance": "Maintenance",
+    "settings.language_label": "Current language: {lang}",
+    "settings.tray_enable_label": "Enable system tray (ask to hide on window close)",
+    "settings.tray_confirm_label": "Ask for confirmation before hiding to tray",
+    "settings.restore_exe_btn": "Restore clean exe",
+    "settings.restore_exe_hint": "Restore the unpatched original game executable from backups (available once modloader is ready)",
+    "settings.restore_exe_unavailable": "[!] Modloader is not available yet; no patched exe to restore",
 
     # ---------------- Common buttons ----------------
     "btn.launch": "Launch game",
