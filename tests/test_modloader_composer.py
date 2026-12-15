@@ -112,6 +112,31 @@ class TestModloaderComposer(unittest.TestCase):
             self.assertTrue(out.is_file())
             self.assertEqual(out.read_text(encoding="utf-8"), js_empty)
 
+    def test_real_public_mods_compose_and_syntax_check(self):
+        repo_mods = Path(__file__).resolve().parent.parent / "mods"
+        manifests = discover_mods(repo_mods)
+        ids_found = [m.id for m in manifests]
+        self.assertIn("speedmod", ids_found)
+        self.assertIn("skinrender", ids_found)
+        self.assertLess(ids_found.index("speedmod"), ids_found.index("skinrender"))
+
+        states = {
+            "speedmod": {"enabled": True, "options": {"t2s": True}},
+            "skinrender": {"enabled": True},
+        }
+        enabled = resolve_enabled_mods(manifests, states)
+        composed, loaded = compose_speedmod_js(enabled, states, RUNTIME_JS)
+        self.assertEqual(loaded, ["speedmod", "skinrender"])
+        self.assertNotIn("__SKIN_TABLE__", composed)
+        self.assertNotIn("/* __INJECT_T2S_DICT__ */", composed)
+        self.assertNotIn("@V@", composed)
+        self.assertIn("convertT2S", composed)
+        self.assertIn("applyClientOverrides", composed)
+        self.assertLess(composed.index("MOD-BEGIN speedmod"), composed.index("MOD-BEGIN skinrender"))
+        if shutil.which("node"):
+            ok, err = check_js_syntax(composed)
+            self.assertTrue(ok, err)
+
 
 if __name__ == "__main__":
     unittest.main()

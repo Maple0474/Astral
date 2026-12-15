@@ -1,0 +1,24 @@
+{
+  "id": "speedmod",
+  "name": "SpeedMod & 繁转简 (Auto-T2S)",
+  "version": "2.0.0",
+  "description": "全局加速 (1x-10x)、模式1/2 动画跳过、本地繁转简 (OpenCC t2s) 与日志导出。",
+  "order": 10,
+  "entry": "speedmod_core.js",
+  "default_enabled": true,
+  "templates": {
+    "/* __INJECT_T2S_DICT__ */": {
+      "file": "t2s_dict.js",
+      "format": "raw",
+      "when_option": "t2s"
+    }
+  },
+  "options": [
+    {
+      "key": "t2s",
+      "type": "bool",
+      "default": true,
+      "label": "启用繁转简 (Auto-T2S)"
+    }
+  ]
+}
