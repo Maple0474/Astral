@@ -53,258 +53,74 @@ from curl_cffi import CurlHttpVersion, requests
 from Crypto.Cipher import AES, PKCS1_v1_5
 from Crypto.PublicKey import RSA
 
-import i18n
-from i18n import LazyMessage, lazy, t
+from core import config, events, i18n, paths
+from core.events import (
+    EVENT_SINK,
+    clear_events,
+    env_snapshot,
+    events as _events_list,
+    export_report,
+    mask_obj,
+    mask_value,
+    record,
+    record_api as _record_api,
+    render_report,
+    render_ui,
+    set_event_sink,
+    set_stage,
+    stage,
+)
+from core.i18n import LazyMessage, lazy, t
 
-# ====================================================================
-# 配置
-# --------------------------------------------------------------------
-# 数据文件只有两个：
-#   config.json  全部配置（客户端写死常量 + 本机值 install_root/gds），随包分发
-#   state.json   账号凭据与本机采集信息（exe 同目录），不随包分发
-# 源码内置默认值只允许客户端写死常量；本机值（install_root）默认为空，
-# 由「获取离线信息」探测后写入。「清空离线信息」把它置空即回到初始状态。
-# ====================================================================
-_APP_DIR = Path(sys.executable).parent if getattr(sys, "frozen", False) \
-    else Path(__file__).parent
+events = _events_list
 
-# Windows 下 stdout 被重定向时按 GBK 编码，日志里的 ⇒ ✓ ⚠ 这类字符会抛
-# UnicodeEncodeError。只放宽错误处理（编不了的替换成 ?），不让打日志弄死流程。
+_APP_DIR = paths.app_dir()
+
 for _stream in (sys.stdout, sys.stderr):
     try:
         _stream.reconfigure(errors="replace")
     except Exception:
         pass
 
-
-def _find_config_file():
-    candidates = []
-    if getattr(sys, "frozen", False):
-        candidates.append(Path(sys.executable).parent / "config.json")
-    candidates.append(Path(__file__).with_name("config.json"))
-    for c in candidates:
-        if c.exists():
-            return c
-    return candidates[0]
-
-
-_CONFIG_FILE = _find_config_file()
-
-# 配置读取诊断。窗口模式 exe 没有控制台，print 出去的报错用户根本看不见 ——
-# 于是「配置坏了」在用户侧永远表现为「找不到路径」。必须收集起来供界面显示。
-CONFIG_NOTES = []
-
-
-def _decode_config(raw):
-    """config.json 字节 -> 文本。
-
-    utf-8-sig 排第一是为了吃掉 BOM：记事本保存会加 BOM，
-    而标准 json.loads 遇到 BOM 会直接抛 JSONDecodeError。
-    """
-    for enc in ("utf-8-sig", "utf-8", "gbk", "cp936", "latin-1"):
-        try:
-            text = raw.decode(enc)
-            if enc != "utf-8-sig":
-                CONFIG_NOTES.append(lazy("cfg.decoded_as", enc=enc))
-            return text
-        except UnicodeDecodeError:
-            continue
-    return None
-
-
-_LONE_ESCAPE = re.compile(r"(?<!\\)\\(?!\\)")      # 单独的反斜杠（前后都不是）
-
-
-def _repair_path_values(text):
-    """把「路径类键」的值按字面反斜杠重新转义。
-
-    JSON 里 \\b \\f \\n \\r \\t 都是**合法**转义，用户手写的 `D:\\bin` 会被
-    静默解析成 `D:<退格>in`。这里只补单独的反斜杠（已配对的 \\\\ 不动），
-    因此可无条件先跑；只动已知路径键，help_text 里的 \\n 绝不能碰。
-    """
-    keys = ("install_root", "game_exe", "loader_exe", "loader_args",
-            "game_path", "install_path", "path", "working_dir")
-    pat = re.compile(r'"(%s)"(\s*:\s*)"([^"]*)"' % "|".join(keys))
-
-    def _fix(m):
-        key, sep, val = m.group(1), m.group(2), m.group(3)
-        # 替换串里的 "\\\\" 只表示一个反斜杠，必须用 lambda 才能返回两个
-        return '"%s"%s"%s"' % (key, sep,
-                               _LONE_ESCAPE.sub(lambda _m: "\\\\", val))
-
-    return pat.sub(_fix, text)
-
-
-def _loads_config(text):
-    """解析配置文本，容忍手工编辑的常见错误。
-
-    逐级尝试，任一级成功即返回，每级都在 CONFIG_NOTES 留痕。
-    路径键规范化排最前：\\b \\t 这类合法转义原样解析会「成功」却改坏路径。
-    """
-
-    def _try(candidate):
-        try:
-            return json.loads(candidate), None
-        except Exception as e:
-            return None, e
-
-    repaired = _repair_path_values(text)
-    no_comma = re.sub(r",(\s*[}\]])", r"\1", text)
-
-    # 1) 路径键按字面反斜杠规范化
-    if repaired != text:
-        data, err = _try(repaired)
-        if data is not None:
-            CONFIG_NOTES.append(lazy("cfg.fixed_backslash"))
-            return data
-        CONFIG_NOTES.append(lazy("cfg.backslash_still_err", err=err))
-
-    # 2) 原样
-    data, err = _try(text)
-    if data is not None:
-        return data
-    CONFIG_NOTES.append(lazy("cfg.strict_parse_err", err=err))
-
-    # 3) 只去尾逗号
-    if no_comma != text:
-        data, err = _try(no_comma)
-        if data is not None:
-            CONFIG_NOTES.append(lazy("cfg.fixed_trailing_comma"))
-            return data
-        CONFIG_NOTES.append(lazy("cfg.comma_still_err", err=err))
-
-    # 4) 路径键规范化 + 去尾逗号
-    if repaired != text:
-        both = re.sub(r",(\s*[}\]])", r"\1", repaired)
-        if both != repaired:
-            data, err = _try(both)
-            if data is not None:
-                CONFIG_NOTES.append(lazy("cfg.fixed_both"))
-                return data
-            CONFIG_NOTES.append(lazy("cfg.both_still_err", err=err))
-
-    # 5) 通用非法转义修复（非路径键也可能写坏）
-    generic = re.sub(r'\\(?!["\\/bfnrtu])', r'\\\\', repaired)
-    if generic != repaired:
-        data, err = _try(generic)
-        if data is not None:
-            CONFIG_NOTES.append(lazy("cfg.fixed_escape"))
-            return data
-        CONFIG_NOTES.append(lazy("cfg.generic_still_err", err=err))
-
-    return None
-
-
-try:
-    if _CONFIG_FILE.exists():
-        _raw = _CONFIG_FILE.read_bytes()
-        _text = _decode_config(_raw)
-        _CONFIG = _loads_config(_text) if _text else None
-        if _CONFIG is None:
-            CONFIG_NOTES.append(lazy("cfg.fallback_defaults"))
-            _CONFIG = {}
-        elif not isinstance(_CONFIG, dict):
-            CONFIG_NOTES.append(lazy("cfg.not_json_object"))
-            _CONFIG = {}
-    else:
-        CONFIG_NOTES.append(lazy("cfg.not_found", path=_CONFIG_FILE))
-        _CONFIG = {}
-except Exception as e:
-    CONFIG_NOTES.append(lazy("cfg.read_err", err=e))
-    _CONFIG = {}
+_CONFIG_FILE = config.get_config_file()
+CONFIG_NOTES = config.CONFIG_NOTES
 
 
 def _cfg(*path, default=None):
-    """按路径读取 config.json 的嵌套字段，任一层缺失即返回 default。"""
-    node = _CONFIG
-    for key in path:
-        if not isinstance(node, dict) or key not in node:
-            return default
-        node = node[key]
-    return node
+    return config.get(*path, default=default)
 
 
-# ---- 客户端写死常量（跨设备相同，可用 config.json 覆盖） ----
-GAME_ID = _cfg("game", "game_id", default="STOVE_CHAOSZERO")
-GAME_NO = _cfg("game", "game_no", default="6583")
-MARKET_GAME_ID = _cfg("game", "market_game_id",
-                      default="com.smilegate.chaoszero.stove.pc")
-PIPE_GUID = _cfg("game", "pipe_guid",
-                 default="15BADE76-0E87-422B-A75B-B2049FE5F5F5")
-PIPE_NAME = r"\\.\pipe\%s\%s" % (PIPE_GUID, GAME_ID)
-APP_KEY = _cfg("game", "app_key", default=(
-    "def9dc2a3eac179de3ae4f54e75de3929bd56cced5ef09b0470ad66c3ec7e2da"))
-API_BASE = _cfg("platform", "api_base", default="https://s-api.onstove.com")
-API = _cfg("platform", "api", default="https://api.onstove.com")
-CLIENT_ID = _cfg("platform", "client_id", default=(
-    "5faa0926311687ccc34a598d9640a48909a86a0e93afdf586ab088a3d01a93d3"))
-# 启动器版本串：随 STOVE 客户端版本更新，STOVE 升级后改配置即可
-CALLER_ID = _cfg("platform", "caller_id", default="STOVE_LAUNCHER_VER.3.2.28.733")
-# 游戏主程序相对路径：文件名是写死常量，目录随设备变化。
-# 不经 ucldr loader —— 它只是官方激活保护的中间层，管道就绪后直接起主程序即可。
-GAME_EXE_REL = _cfg("game", "game_exe",
-                    default=r"bin\ssr-stove-shield.exe")
-
-
-# ====================================================================
-# 网络与日志配置（全部有默认值 —— 不写这两段也能跑）
-# ====================================================================
 def _cfg_bool(*path, default=False):
-    value = _cfg(*path, default=default)
-    if isinstance(value, bool):
-        return value
-    if isinstance(value, str):
-        return value.strip().lower() in ("1", "true", "yes", "y", "on")
-    return default if value is None else bool(value)
+    return config.get_bool(*path, default=default)
 
 
 def _cfg_int(*path, default=0):
-    try:
-        return int(_cfg(*path, default=default))
-    except (TypeError, ValueError):
-        return default
+    return config.get_int(*path, default=default)
 
+
+# ---- 客户端写死常量（跨设备相同，可用 config.json 覆盖） ----
+GAME_ID = _cfg("launcher", "game", "game_id", default="STOVE_CHAOSZERO")
+GAME_NO = _cfg("launcher", "game", "game_no", default="6583")
+MARKET_GAME_ID = _cfg("launcher", "game", "market_game_id",
+                      default="com.smilegate.chaoszero.stove.pc")
+PIPE_GUID = _cfg("launcher", "game", "pipe_guid",
+                 default="15BADE76-0E87-422B-A75B-B2049FE5F5F5")
+PIPE_NAME = r"\\.\pipe\%s\%s" % (PIPE_GUID, GAME_ID)
+APP_KEY = _cfg("launcher", "game", "app_key", default=(
+    "def9dc2a3eac179de3ae4f54e75de3929bd56cced5ef09b0470ad66c3ec7e2da"))
+API_BASE = _cfg("launcher", "platform", "api_base", default="https://s-api.onstove.com")
+API = _cfg("launcher", "platform", "api", default="https://api.onstove.com")
+CLIENT_ID = _cfg("launcher", "platform", "client_id", default=(
+    "5faa0926311687ccc34a598d9640a48909a86a0e93afdf586ab088a3d01a93d3"))
+CALLER_ID = _cfg("launcher", "platform", "caller_id", default="STOVE_LAUNCHER_VER.3.2.28.733")
+GAME_EXE_REL = _cfg("launcher", "game", "game_exe",
+                    default=r"bin\ssr-stove-shield.exe")
 
 CONNECT_TIMEOUT = 10
 READ_TIMEOUT = 20
 
-LOG_EXPORT_REVEAL = _cfg_bool("log", "export_reveal_secrets", default=False)
-LOG_MASK_TAIL = _cfg_int("log", "mask_keep_tail", default=4)
-LOG_RING_SIZE = max(100, _cfg_int("log", "ring_size", default=5000))
-LOG_FILE_ENABLED = _cfg_bool("log", "file_enabled", default=False)
-LOG_FILE_MAX_MB = _cfg_int("log", "file_max_mb", default=8)
-LOG_ENV_SNAPSHOT = _cfg_bool("log", "include_env_snapshot", default=True)
-LOG_TS_MS = _cfg_bool("log", "timestamp_ms", default=True)
-
-# 版本号仅用于日志文件名与报告抬头，未配置则不写（不臆造版本）
 APP_VERSION = str(_cfg("app", "version", default="") or "")
-
-# 界面语言：gui.language = auto（跟随系统）| zh | en。GUI 与控制台共用。
-UI_LANGUAGE = i18n.set_language(_cfg("gui", "language", default="auto"))
-
-_STAGE_KEY_ALIASES = {
-    "启动": "stage.startup",
-    "静默续期": "stage.silent_renew",
-    "扫码登录": "stage.qr_login",
-    "账号密码登录": "stage.pwd_login",
-    "启动游戏": "stage.launch_game",
-    "获取离线信息": "stage.collect_offline",
-    "令牌续期": "stage.token_renew",
-    "兑换游戏级令牌": "stage.token_exchange",
-}
-
-_STAGE = {"key": "stage.startup"}
-
-
-def set_stage(name):
-    """标注当前流程阶段，供请求日志归类。"""
-    s = str(name)
-    _STAGE["key"] = _STAGE_KEY_ALIASES.get(s, s)
-
-
-def stage():
-    key = _STAGE["key"]
-    return lazy(key) if key.startswith("stage.") else key
+UI_LANGUAGE = i18n.set_language(_cfg("ui", "language", default="auto"))
 
 
 def _host_of(url):
@@ -313,257 +129,8 @@ def _host_of(url):
 
 
 # ====================================================================
-# 结构化事件 · 双渲染（界面绝对坦诚 / 导出字段级脱敏）
-# --------------------------------------------------------------------
-# 界面与导出走同一份事件数据，脱敏只发生在「导出渲染器」里 ——
-# 这样「不泄漏」是结构性保证，而不是靠事后正则清洗。
+# 结构化事件由 core.events 提供（以上已重导出）
 # ====================================================================
-_EVENTS = collections.deque(maxlen=LOG_RING_SIZE)
-_EV_SEQ = [0]
-_EV_LOCK = threading.Lock()
-# GUI 把事件实时上屏用；CLI 下为 None
-EVENT_SINK = None
-
-
-def record(kind, **fields):
-    """记录一条结构化事件。返回事件本身（便于测试断言）。
-
-    若设置了 EVENT_SINK（GUI 会设），顺带实时回调一次 —— 界面与反馈日志
-    共用同一份数据，回调里只做渲染，不做脱敏。
-    """
-    with _EV_LOCK:
-        _EV_SEQ[0] += 1
-        ev = {"seq": _EV_SEQ[0], "t": time.time(), "kind": kind, "f": fields}
-        _EVENTS.append(ev)
-    sink = EVENT_SINK
-    if sink is not None:
-        try:
-            sink(ev)
-        except Exception:
-            pass
-    _write_log_file(ev)
-    return ev
-
-
-def events():
-    """取事件快照（副本，避免并发改动）。"""
-    with _EV_LOCK:
-        return list(_EVENTS)
-
-
-def clear_events():
-    with _EV_LOCK:
-        _EVENTS.clear()
-        _EV_SEQ[0] = 0
-
-
-# ---- 脱敏（只作用于导出渲染） ----
-_LEN_ONLY = {"access-token", "refresh-token", "launcher-refresh", "launcher-access",
-             "game-access-token", "game-refresh-token", "password", "captcha-token",
-             "captcha-key", "captcha-value", "authorization", "bearer", "token"}
-_KEEP_TAIL = {"member-no", "guid", "game-member-no", "game-guid"}
-_FULL_MASK = {"nickname", "member-nickname", "birth-dt", "reg-dt", "machine-guid"}
-_PREFIX8 = {"session", "qr-login-session", "device-key", "transaction-id",
-            "session-tid", "ref-session-id"}
-# 代理串可能内嵌账号密码（_normalize_proxy 注入，或环境变量自带），
-# 而它的字段名不在上表里 —— 必须按 URL 用户信息统一抹掉。
-_URL_USERINFO = re.compile(r"://[^/@\s:]+:[^/@\s]*@")
-
-
-def mask_value(key, value):
-    """按字段名脱敏。字段名不认识时原样返回（长度等非敏感信息保留）。"""
-    if isinstance(value, LazyMessage):
-        value = str(value)
-    if isinstance(value, str):
-        value = _URL_USERINFO.sub("://***:***@", value)
-    name = str(key or "").strip().lower().replace("_", "-")
-    text = "" if value is None else str(value)
-
-    if name in _LEN_ONLY:
-        return "<len=%d>" % len(text)
-    if name == "caller-detail":
-        return "<len=%d sha256:%s>" % (
-            len(text), hashlib.sha256(text.encode("utf-8", "ignore")).hexdigest()[:8])
-    if name in ("user-id", "userid", "email", "member-account"):
-        if "@" in text:
-            local, _, domain = text.partition("@")
-            return (local[:1] or "*") + "***@" + domain
-        return "***"
-    if name in _KEEP_TAIL:
-        keep = max(0, LOG_MASK_TAIL)
-        if keep == 0 or len(text) <= keep:
-            return "***"
-        return "*" * (len(text) - keep) + text[-keep:]
-    if name in _FULL_MASK:
-        return "***"
-    if name in _PREFIX8:
-        return (text[:8] + "…") if len(text) > 8 else "…"
-    return value
-
-
-def mask_obj(obj, depth=0):
-    """递归脱敏：dict 按键名、list 逐项。"""
-    if depth > 6:
-        return "…"
-    if isinstance(obj, dict):
-        out = {}
-        for k, v in obj.items():
-            out[k] = mask_obj(v, depth + 1) if isinstance(v, (dict, list)) \
-                else mask_value(k, v)
-        return out
-    if isinstance(obj, (list, tuple)):
-        return [mask_obj(x, depth + 1) for x in obj]
-    return obj
-
-
-def _fmt_ts(t):
-    base = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(t))
-    return base + (".%03d" % int((t % 1) * 1000) if LOG_TS_MS else "")
-
-
-_LEAD_KEYS = ("stage", "method", "url", "host", "status",
-              "ms", "code", "message", "tag", "event", "what", "step", "ok",
-              "type", "where", "source", "detail", "value_len", "keys")
-
-
-def _resolve_lazy(obj, lang_code=None):
-    if isinstance(obj, LazyMessage):
-        return obj.render(lang_code)
-    if isinstance(obj, dict):
-        return {k: _resolve_lazy(v, lang_code) for k, v in obj.items()}
-    if isinstance(obj, list):
-        return [_resolve_lazy(x, lang_code) for x in obj]
-    if isinstance(obj, tuple):
-        return tuple(_resolve_lazy(x, lang_code) for x in obj)
-    return obj
-
-
-def _render(ev, mask, lang_code=None):
-    kind, fields = ev["kind"], _resolve_lazy(dict(ev["f"]), lang_code)
-    if mask:
-        fields = mask_obj(fields)
-    lead = []
-    for key in _LEAD_KEYS:
-        if key in fields:
-            lead.append("%s=%s" % (key, fields.pop(key)))
-    head = "%s  #%04d [%-5s]" % (_fmt_ts(ev["t"]), ev["seq"], kind)
-    lines = [head + ("  " + " ".join(lead) if lead else "")]
-    for key, val in fields.items():
-        if isinstance(val, (dict, list)):
-            lines.append("      %-12s %s"
-                         % (key, json.dumps(val, ensure_ascii=False)))
-        else:
-            lines.append("      %-12s %s" % (key, val))
-    return lines
-
-
-def render_ui(ev, lang_code=None):
-    """界面渲染：明文，绝对坦诚。"""
-    return _render(ev, mask=False, lang_code=lang_code)
-
-
-def render_report(ev, reveal=None):
-    """导出渲染：字段级脱敏。reveal=True 时明文（log.export_reveal_secrets 可覆盖默认）。"""
-    if reveal is None:
-        reveal = LOG_EXPORT_REVEAL
-    return _render(ev, mask=not reveal)
-
-
-# ---- 落盘反馈日志（默认关闭；开启后超限自动换新文件） ----
-_LOG_FILE = {"path": None, "size": 0}
-_LOG_FILE_LOCK = threading.Lock()
-
-
-def _write_log_file(ev):
-    """log.file_enabled 打开时把事件实时落盘（走脱敏渲染器）。"""
-    if not LOG_FILE_ENABLED:
-        return
-    try:
-        with _LOG_FILE_LOCK:
-            path = _LOG_FILE["path"]
-            limit = max(1, LOG_FILE_MAX_MB) * 1048576
-            if path is None or _LOG_FILE["size"] > limit:
-                path = _APP_DIR / ("czn-lite-session-%s.log"
-                                   % time.strftime("%Y%m%d-%H%M%S"))
-                _LOG_FILE["path"] = path
-                fresh = not path.exists()
-                _LOG_FILE["size"] = path.stat().st_size if not fresh else 0
-                if fresh:
-                    with open(path, "a", encoding="utf-8") as f:
-                        f.write(t("report.session_header"))
-                        f.write(t("report.session_meta",
-                                  time=time.strftime("%Y-%m-%d %H:%M:%S"),
-                                  version=APP_VERSION or t("report.unspecified"),
-                                  redaction=t("report.redact_off")
-                                  if LOG_EXPORT_REVEAL else t("report.redact_on")))
-                        _LOG_FILE["size"] = f.tell()
-            text = "\n".join(render_report(ev)) + "\n"
-            with open(path, "a", encoding="utf-8") as f:
-                f.write(text)
-            _LOG_FILE["size"] += len(text.encode("utf-8"))
-    except Exception:
-        pass
-
-
-def env_snapshot():
-    """环境快照：运行时基础信息。"""
-    if not LOG_ENV_SNAPSHOT:
-        return {}
-    return {
-        "platform": sys.platform,
-        "python": sys.version.split()[0],
-    }
-
-
-def export_report(out_dir=None, revealed=None):
-    """把结构化事件渲染成反馈日志并落盘。返回写入路径。
-
-    revealed 为 None 时按 log.export_reveal_secrets 决定是否脱敏。
-    """
-    out_dir = Path(out_dir) if out_dir else _APP_DIR
-    reveal = LOG_EXPORT_REVEAL if revealed is None else bool(revealed)
-    name = "czn-lite-report-%s%s.txt" % (
-        (APP_VERSION + "-") if APP_VERSION else "",
-        time.strftime("%Y%m%d-%H%M%S"))
-    path = out_dir / name
-
-    lines = []
-    lines.append(t("report.title"))
-    lines.append(t("report.generated_at", time=time.strftime("%Y-%m-%d %H:%M:%S")))
-    lines.append(t("report.version", version=APP_VERSION or t("report.unspecified")))
-    lines.append(t("report.executable", exe=sys.executable))
-    lines.append(t("report.frozen", frozen=bool(getattr(sys, "frozen", False))))
-    lines.append(t("report.redaction",
-                   state=t("report.state_unredacted") if reveal
-                   else t("report.state_redacted")))
-    lines.append(t("report.note"))
-    lines.append("")
-    if LOG_ENV_SNAPSHOT:
-        lines.append(t("report.section_env"))
-        # 快照里含系统/环境变量代理串，必须与事件流走同一套脱敏
-        for key, val in mask_obj(env_snapshot()).items():
-            lines.append("%-14s %s" % (key, val))
-        lines.append("")
-    lines.append(t("report.section_events"))
-    for ev in events():
-        lines.extend(render_report(ev, reveal=reveal))
-    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
-    return path
-
-
-def _record_api(tag, status, data):
-    """把一次 API 响应的要点记成事件（token 只记原文，导出时按字段名脱敏）。"""
-    fields = {"stage": stage(), "tag": tag, "status": status}
-    if isinstance(data, dict):
-        fields["code"] = data.get("code")
-        fields["message"] = str(data.get("message") or "")[:120]
-        value = data.get("value")
-        if isinstance(value, dict):
-            fields["keys"] = sorted(value.keys())[:20]
-            for key in ("access_token", "refresh_token"):
-                if value.get(key):
-                    fields[key] = value[key]
-    record("api", **fields)
 
 # ---- 路径规范化与校验 ----
 # 用户填 install_root 的方式千奇百怪：正斜杠、尾部多一个反斜杠、带引号、
@@ -639,7 +206,7 @@ def detect_install_root_from_registry():
 
 
 # ---- 本机动态值（换设备会变，源码不给默认值） ----
-INSTALL_ROOT_RAW = _cfg("game", "install_root", default="")
+INSTALL_ROOT_RAW = _cfg("launcher", "game", "install_root", default="")
 INSTALL_ROOT, _ROOT_NOTES = normalize_install_root(INSTALL_ROOT_RAW)
 CONFIG_NOTES.extend(_ROOT_NOTES)
 GAME_EXE_PATH = os.path.join(INSTALL_ROOT, GAME_EXE_REL) if INSTALL_ROOT else GAME_EXE_REL
@@ -648,12 +215,11 @@ GAME_EXE_PATH = os.path.join(INSTALL_ROOT, GAME_EXE_REL) if INSTALL_ROOT else GA
 # 「可检测的服务区」，因此取账号服务区（默认 JP），可在 config.json 调整。
 _DEFAULT_GDS = {"is_default": False, "nation": "JP", "regulation": "ETC",
                 "timezone": "Asia/Tokyo", "utc_offset": 540, "lang": "en"}
-_gds_cfg = _cfg("gds", default=None)
+_gds_cfg = _cfg("launcher", "gds", default=None)
 GDS_INFO = dict(_gds_cfg) if isinstance(_gds_cfg, dict) and _gds_cfg else dict(_DEFAULT_GDS)
 
 # ---- 本机状态文件 ----
-STATE_FILE = Path(_cfg("state_file",
-                       default=str(_APP_DIR / "state.json"))).expanduser()
+STATE_FILE = paths.state_file(_cfg("launcher", "state_file", default=None))
 
 
 def _migrate_legacy_state():
@@ -877,23 +443,9 @@ def detect_install_root():
 
 
 def set_install_root(root):
-    """把本机安装路径写入 config.json 并即时生效（换设备自主适配）。
-    只修改 game.install_root 一个键，其余配置保持不变。
-    写入前先规范化，避免把 bin/ 或 exe 这种错误层级存进去。"""
+    """把本机安装路径写入 config.json 并即时生效（换设备自主适配）。"""
     root, _notes = normalize_install_root(root)
-    # 必须走容错链读取：否则配置有语法错时会把其余键全部丢掉（用户配置被清空）
-    data = {}
-    if _CONFIG_FILE.exists():
-        try:
-            data = _loads_config(
-                _decode_config(_CONFIG_FILE.read_bytes()) or "") or {}
-        except OSError:
-            data = {}
-    if not isinstance(data, dict):
-        data = {}
-    data.setdefault("game", {})["install_root"] = root
-    _CONFIG_FILE.write_text(json.dumps(data, ensure_ascii=False, indent=1),
-                            encoding="utf-8")
+    config.set_value("launcher", "game", "install_root", value=root)
     global INSTALL_ROOT, GAME_EXE_PATH
     INSTALL_ROOT = root
     GAME_EXE_PATH = os.path.join(root, GAME_EXE_REL) if root else GAME_EXE_REL
@@ -901,29 +453,8 @@ def set_install_root(root):
 
 
 def save_gui_setting(key, value):
-    """只改 gui 段的一个键并写回 config.json（同时更新内存中的配置）。"""
-    data = {}
-    if _CONFIG_FILE.exists():
-        try:
-            data = _loads_config(
-                _decode_config(_CONFIG_FILE.read_bytes()) or "") or {}
-        except OSError:
-            data = {}
-    if not isinstance(data, dict):
-        data = {}
-    node = data.get("gui")
-    if not isinstance(node, dict):
-        node = {}
-        data["gui"] = node
-    node[key] = value
-    _CONFIG_FILE.write_text(json.dumps(data, ensure_ascii=False, indent=1),
-                            encoding="utf-8")
-    if isinstance(_CONFIG, dict):
-        mem = _CONFIG.get("gui")
-        if not isinstance(mem, dict):
-            mem = {}
-            _CONFIG["gui"] = mem
-        mem[key] = value
+    """只改 ui 段的一个键并写回 config.json（同时更新内存中的配置）。"""
+    config.save_ui_setting(key, value)
 
 
 def clear_device_config():

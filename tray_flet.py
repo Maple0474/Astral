@@ -35,7 +35,7 @@ import queue
 import threading
 from ctypes import wintypes
 
-from i18n import t
+from core.i18n import t
 
 WM_CB = 0x8000 + 1                      # WM_APP + 1
 _ICON_ID = 1

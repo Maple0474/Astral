@@ -32,7 +32,7 @@ import time
 from dataclasses import dataclass, field
 from typing import Callable, Optional
 
-from i18n import t
+from core.i18n import t
 
 API = "https://api.onstove.com"
 

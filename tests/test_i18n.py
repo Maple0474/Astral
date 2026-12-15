@@ -5,7 +5,7 @@ from __future__ import annotations
 import string
 import unittest
 
-import i18n
+from core import i18n
 from locales import en_US, zh_CN
 
 _FMT = string.Formatter()

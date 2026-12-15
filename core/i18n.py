@@ -25,7 +25,7 @@ semantic keys and ``str.format`` named placeholders:
   used for module-init diagnostics recorded before ``config.json`` is parsed
   or re-rendered after a live language switch.
 
-Language is controlled by ``config.json → gui.language`` (``"auto"``, ``"zh"``,
+Language is controlled by ``config.json → ui.language`` (``"auto"``, ``"zh"``,
 ``"en"``) or ``--lang`` on the CLI.
 """
 from __future__ import annotations
@@ -252,8 +252,6 @@ def retranslate_line(line: str, target_lang: str | None = None, _depth: int = 0)
         dst_tpl = dst_cat.get(key)
         if not dst_tpl:
             continue
-        # Convert any !r conversion in destination template to plain substitution
-        # because captured group values are already formatted strings.
         clean_tpl = re.sub(r"\{([a-zA-Z_]\w*)![rs]\}", r"{\1}", dst_tpl)
         vals = {
             k: retranslate_line(v, dst, _depth + 1)

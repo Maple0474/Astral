@@ -59,8 +59,8 @@ import flet as ft
 import flet_video
 
 import czn_lite as cl          # ← 真逻辑本体(同一目录)
-import i18n
-from i18n import LazyMessage, lazy, t
+from core import config, events, i18n, paths, platform_utils
+from core.i18n import LazyMessage, lazy, t
 
 # ---------------- 配色（现代暗色） ----------------
 C_BG        = "#0e1013"        # 页面底色
@@ -131,94 +131,18 @@ def _status_color_for_key(key: str) -> str:
 #   ② 程序目录下 assets/fonts/ 里的任意 .ttf/.otf/.ttc
 #   ③ 原生 Windows 且装了微软雅黑 → 沿用系统字体（行为与之前一致）
 #   ④ Windows 字体目录里其他中文字体 / Wine 下经 Z: 盘找 Linux 系统字体
-UI_FONT_FAMILY = "CznUiFont"
-_FONT_EXTS = (".ttf", ".otf", ".ttc", ".otc")
-# 文件名优先级：越靠前越好（简体优先，其次泛 CJK）
-_FONT_NAME_PREFS = (
-    "msyh.ttc", "msyh.ttf", "deng.ttf", "simhei.ttf",
-    "notosanssc-regular", "notosanscjksc-regular", "notosanscjk-regular",
-    "notosanscjk-vf", "sourcehansanssc-regular", "sourcehansanscn-regular",
-    "sourcehansans-regular", "wqy-microhei", "wqy-zenhei",
-    "droidsansfallbackfull", "droidsansfallback", "simsun.ttc", "msjh.ttc",
-)
-
-
 def _is_wine() -> bool:
-    try:
-        import ctypes
-        return hasattr(ctypes.windll.ntdll, "wine_get_version")
-    except Exception:
-        return False
-
-
-def _font_rank(name: str):
-    n = name.lower()
-    if not n.endswith(_FONT_EXTS):
-        return None
-    for i, pref in enumerate(_FONT_NAME_PREFS):
-        if n.startswith(pref):
-            # 粗体/细体等变体靠后
-            heavy = any(w in n for w in ("bold", "black", "light", "thin",
-                                         "medium", "heavy", "mono", "serif"))
-            return i * 2 + (1 if heavy else 0)
-    return None
-
-
-def _best_font_in(dirs, max_files=20000):
-    best = None
-    seen = 0
-    for d in dirs:
-        if not d or not os.path.isdir(d):
-            continue
-        for root, _dirs, files in os.walk(d):
-            for f in files:
-                seen += 1
-                r = _font_rank(f)
-                if r is not None and (best is None or r < best[0]):
-                    best = (r, os.path.join(root, f))
-                if seen > max_files:
-                    break
-        if best is not None and best[0] < 4:
-            break
-    return best[1] if best else None
+    return platform_utils.is_wine()
 
 
 def resolve_ui_font(base_dir: Path):
-    """返回 (font_family, 字体文件路径或 None, 说明)。"""
-    custom = str(cl._cfg("gui", "font_file", default="") or "").strip()
-    if custom:
-        if os.path.isfile(custom):
-            return UI_FONT_FAMILY, custom, "config gui.font_file"
-        cl.CONFIG_NOTES.append(lazy("gui.font_missing_cfg", path=custom))
-    local = base_dir / "assets" / "fonts"
-    if local.is_dir():
-        files = sorted(f for f in local.iterdir()
-                       if f.suffix.lower() in _FONT_EXTS)
-        if files:
-            ranked = sorted(files, key=lambda f: (_font_rank(f.name) is None,
-                                                  _font_rank(f.name) or 0))
-            return UI_FONT_FAMILY, str(ranked[0]), "assets/fonts"
-    windir = os.environ.get("WINDIR") or os.environ.get("SystemRoot") or r"C:\Windows"
-    win_fonts = os.path.join(windir, "Fonts")
-    wine = _is_wine()
-    if not wine and os.path.exists(os.path.join(win_fonts, "msyh.ttc")):
-        return "Microsoft YaHei UI", None, "system (Microsoft YaHei UI)"
-    dirs = [win_fonts]
-    if wine or os.name != "nt":
-        # Wine 把 Linux 根目录映射为 Z:；Steam Proton 的容器把宿主机字体
-        # 挂在 /run/host/... 下。
-        z = "Z:" if os.name == "nt" else ""
-        home = os.environ.get("HOME", "")
-        linux_dirs = ["/run/host/fonts", "/run/host/local-fonts",
-                      "/run/host/user-fonts", "/run/host/usr/share/fonts",
-                      "/usr/share/fonts", "/usr/local/share/fonts"]
-        if home.startswith("/"):
-            linux_dirs += [home + "/.local/share/fonts", home + "/.fonts"]
-        dirs += [z + d.replace("/", os.sep) if z else d for d in linux_dirs]
-    found = _best_font_in(dirs)
-    if found:
-        return UI_FONT_FAMILY, found, found
-    return "Microsoft YaHei UI", None, None
+    custom = str(config.get("ui", "font_file", default="") or "").strip()
+    family, font_path, note, missing_custom = platform_utils.resolve_ui_font(
+        base_dir, custom_font=custom
+    )
+    if missing_custom:
+        cl.CONFIG_NOTES.append(lazy("gui.font_missing_cfg", path=missing_custom))
+    return family, font_path, note
 
 
 class _LineWriter(io.TextIOBase):
@@ -307,25 +231,20 @@ class App:
         p.on_resize = self._on_page_resize  # 二维码图区随窗口高度自适应
         p.on_error = self._on_page_error
 
-        cl.EVENT_SINK = self._on_event      # 结构化事件实时上屏
+        events.set_event_sink(self._on_event)      # 结构化事件实时上屏
         self._build_ui()
         p.run_task(self._pump)              # 界面泵（唯一改 UI 的地方之一）
         self._welcome()
 
     # ================= 基础路径 =================
     def _base_dir(self) -> Path:
-        """exe 同目录(冻结) / 脚本同目录(源码) —— qr.png 与日志导出放这里。"""
-        if getattr(sys, "frozen", False):
-            return Path(sys.executable).parent
-        return Path(__file__).parent
+        return paths.app_dir()
 
     def _icon_path(self):
-        """assets/icon.ico（托盘与窗口图标）；缺失返回 None。"""
-        ico = self._base_dir() / "assets" / "icon.ico"
-        return ico if ico.exists() else None
+        return paths.icon_file()
 
     def _qr_path(self) -> Path:
-        return self._base_dir() / "qr.png"
+        return paths.qr_file()
 
     # ================= UI 构建 =================
     def _reg_text(self, key: str, **text_kw) -> ft.Text:
@@ -392,7 +311,7 @@ class App:
         # visible 直切会把整个 ListView 卸载重建，回来时滚动位置丢失且卡顿。
         self.log_view = ft.ListView(
             expand=True, spacing=1, padding=ft.Padding.all(10),
-            auto_scroll=bool(cl._cfg_bool("gui", "log_autoscroll", default=True)),
+            auto_scroll=bool(config.get_bool("ui", "log_autoscroll", default=True)),
             clip_behavior=ft.ClipBehavior.HARD_EDGE,
         )
         # 日志区两层结构：外层 Stack（fit=EXPAND 强制各层铺满——LOOSE 下
@@ -599,7 +518,7 @@ class App:
         self._apply_qr_size(p.width or 1180, p.height or 720)   # 初始图区尺寸
         # 配置里写了 tray_enabled=true 就直接启用，不再弹确认框
         # （确认框只在界面上手动打开开关时出现）
-        if first and cl._cfg_bool("gui", "tray_enabled", default=False):
+        if first and config.get_bool("ui", "tray_enabled", default=False):
             self._tray_on()
 
     # ---- 界面语言切换（原位刷新全部控件与历史日志，保留开关/滚动/视频/任务状态） ----
@@ -755,7 +674,7 @@ class App:
                 controls.append(self._log_text(ln))
         # 日志限长：超过上限裁掉最旧的，防止列表无限增长越跑越卡。
         # 裁剪只与追加同拍发生，auto_scroll 随即滚底，不会看到跳变。
-        limit = max(200, cl._cfg_int("gui", "ui_max_log_lines", default=2000))
+        limit = max(200, config.get_int("ui", "ui_max_log_lines", default=2000))
         if len(controls) > limit:
             keep_entries = max(100, int(len(self._log_entries) * 0.75))
             self._log_entries = self._log_entries[-keep_entries:]
@@ -791,8 +710,8 @@ class App:
         self.status_dot.update()
         self.status_text.update()
         # 托盘 tooltip 跟随状态，便于隐藏后判断任务是否还在跑
-        if self._tray is not None and cl._cfg_bool(
-                "gui", "tray_tooltip_running", default=True):
+        if self._tray is not None and config.get_bool(
+                "ui", "tray_tooltip_running", default=True):
             self._tray.set_tip("CZN Launcher Lite —— %s" % text)
 
     def _on_page_error(self, e):
@@ -1225,7 +1144,7 @@ class App:
 
     # ================= 使用说明 / GitHub =================
     def _open_github(self, e=None):
-        url = (cl._cfg("gui", "github_url", default="") or "").strip()
+        url = (config.get("ui", "github_url", default="") or "").strip()
         if not url:
             self.log_msg("gui.log.github_unconfigured")
             self.set_status("status.github_unconfigured")
@@ -1236,9 +1155,9 @@ class App:
         self.set_status("status.github_opened")
 
     async def _open_help(self, e=None):
-        """使用说明: 内容 = config.json gui.help_text(_en); 未配置回退内置默认说明。"""
+        """使用说明: 内容 = config.json ui.help_text(_en); 未配置回退内置默认说明。"""
         cfg_key = "help_text_en" if i18n.is_en() else "help_text"
-        text = (cl._cfg("gui", cfg_key, default="") or "").strip()
+        text = (config.get("ui", cfg_key, default="") or "").strip()
         if not text:
             text = t("help.default").strip() or t("help.unconfigured")
         dlg = ft.AlertDialog(
@@ -1930,7 +1849,7 @@ class App:
         if self._tray is None:
             await self._really_close()
             return
-        if cl._cfg_bool("gui", "tray_confirm_on_hide", default=True):
+        if config.get_bool("ui", "tray_confirm_on_hide", default=True):
             choice = await self._ui_choice(
                 t("dlg.tray.hide_title"),
                 t("dlg.tray.hide_body"),
@@ -1954,7 +1873,7 @@ class App:
     async def _really_close(self):
         """真正的退出路径：置取消 → 停管道 → 摘托盘 → 销毁窗口，进程随即结束。"""
         self._cancel.set()
-        cl.EVENT_SINK = None
+        events.set_event_sink(None)
         if self.srv is not None:
             self.srv.stop()
             self.srv = None
