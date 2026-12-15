@@ -106,8 +106,8 @@ def pre_launch(
             log=log,
         )
 
-        content, loaded_ids = composer.compose_speedmod_js(enabled_mods, mod_states)
-        out_js = composer.write_speedmod_js(
+        content, loaded_ids = composer.compose_loader_js(enabled_mods, mod_states)
+        out_js = composer.write_loader_js(
             Path(game_exe_path).parent, content, check_syntax=True, log=log
         )
         if log:

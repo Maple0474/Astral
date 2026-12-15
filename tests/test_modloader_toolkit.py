@@ -11,6 +11,7 @@ from modloader.pe_utils import PE, checksum16, diff_ranges
 from modloader.plpck import build_plpck, parse_plpck_dict
 from modloader.toolkit_patch import (
     SCBZ_MAGIC,
+    detect_js_hook,
     has_toolkit_hook,
     is_exe_vanilla,
     patch_exe_bytes,
@@ -138,6 +139,7 @@ class TestModloaderToolkit(unittest.TestCase):
         self.assertEqual(res_sz, len(scbz))
         self.assertTrue(is_exe_vanilla(orig_exe))
         self.assertFalse(has_toolkit_hook(orig_exe))
+        self.assertEqual(detect_js_hook(orig_exe), "none")
 
         patched = patch_exe_bytes(orig_exe)
         self.assertEqual(len(patched), len(orig_exe))
@@ -146,6 +148,7 @@ class TestModloaderToolkit(unittest.TestCase):
         self.assertEqual(patched[res_off + res_sz :], orig_exe[res_off + res_sz :])
         self.assertFalse(is_exe_vanilla(patched))
         self.assertTrue(has_toolkit_hook(patched))
+        self.assertEqual(detect_js_hook(patched), "modloader.js")
 
 
 if __name__ == "__main__":

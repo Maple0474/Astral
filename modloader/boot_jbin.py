@@ -1,8 +1,10 @@
 # -*- coding: utf-8 -*-
-"""Patch `boot.js.bin` inside `init.jbin` (V8 12.4.254.21 x64) to load speedmod.js."""
+"""Patch `boot.js.bin` inside `init.jbin` (V8 12.4.254.21 x64) to load modloader.js."""
 from __future__ import annotations
 
 import struct
+
+LOADER_SCRIPT_NAME = "modloader.js"
 
 R2 = 0xF7  # -9
 R3 = 0xF6  # -10
@@ -63,8 +65,8 @@ def build_loader_bytecode(cp_base: int) -> tuple[bytes, list[str]]:
         "getInstance",
         "getWritablePath",
         "concat",
-        "/../../speedmod.js",
-        "/speedmod.js",
+        f"/../../{LOADER_SCRIPT_NAME}",
+        f"/{LOADER_SCRIPT_NAME}",
         "getStringFromFile",
         "Function",
     ]

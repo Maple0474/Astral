@@ -1,4 +1,4 @@
-/* CZN ModLoader Runtime Header (prepended to bin/speedmod.js) */
+/* CZN ModLoader Runtime Header (prepended to bin/modloader.js) */
 (function () {
   var G = typeof globalThis !== "undefined" ? globalThis : this;
   if (G.CznModLoader && G.CznModLoader.__initialized) return;

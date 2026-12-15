@@ -6,10 +6,11 @@ import io
 import struct
 import zipfile
 
-from modloader.boot_jbin import build_patched_boot_blob_bytes
+from modloader.boot_jbin import LOADER_SCRIPT_NAME, build_patched_boot_blob_bytes
 from modloader.pe_utils import PE, PEError
 from modloader.plpck import build_plpck, parse_plpck_dict
 
+LEGACY_SCRIPT_NAME = "speedmod.js"
 SCBZ_MAGIC = b"SCBZ\x5a"
 SCBZ_HDR_LEN = 9
 _XOR_TABLE = bytes(i ^ 0x5A for i in range(256))
@@ -45,10 +46,21 @@ def _read_boot_val(exe_bytes: bytes) -> bytes | None:
     return boot_entry[1] if boot_entry else None
 
 
-def has_toolkit_hook(exe_bytes: bytes) -> bool:
-    """Return True if RES(242, 241) init.jbin boot.js already contains speedmod.js loader."""
+def detect_js_hook(exe_bytes: bytes) -> str:
+    """Detect injected JS hook script name ('modloader.js' | 'speedmod.js' | 'none')."""
     boot_val = _read_boot_val(exe_bytes)
-    return bool(boot_val and b"speedmod.js" in boot_val)
+    if not boot_val:
+        return "none"
+    if LOADER_SCRIPT_NAME.encode("ascii") in boot_val:
+        return LOADER_SCRIPT_NAME
+    if LEGACY_SCRIPT_NAME.encode("ascii") in boot_val:
+        return LEGACY_SCRIPT_NAME
+    return "none"
+
+
+def has_toolkit_hook(exe_bytes: bytes) -> bool:
+    """Return True if RES(242, 241) init.jbin boot.js loads modloader.js."""
+    return detect_js_hook(exe_bytes) == LOADER_SCRIPT_NAME
 
 
 def is_exe_vanilla(exe_bytes: bytes, payload_off: int | None = None, payload_sz: int | None = None) -> bool:
@@ -73,7 +85,11 @@ def is_exe_vanilla(exe_bytes: bytes, payload_off: int | None = None, payload_sz:
     _, _, _, entries = parse_plpck_dict(init_jbin)
     if "boot.js" not in entries:
         return False
-    return b"speedmod.js" not in entries["boot.js"][1]
+    boot_val = entries["boot.js"][1]
+    return (
+        LOADER_SCRIPT_NAME.encode("ascii") not in boot_val
+        and LEGACY_SCRIPT_NAME.encode("ascii") not in boot_val
+    )
 
 
 def _assemble_zip(entries_list: list[tuple[zipfile.ZipInfo, bytes]], pad_len: int | None) -> bytes:

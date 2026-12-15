@@ -98,7 +98,7 @@ class TestModloaderPipeline(unittest.TestCase):
                 # 1) use_ucldr=False, need_js_hook=True => Toolkit FIRST, then Safecut
                 calls.clear()
                 v1 = pe_pipeline.ensure_exe_state(str(game_root), str(exe_path), use_ucldr=False, need_js_hook=True, safecut_tier=4)
-                self.assertEqual(v1, "toolkit_safecut_v4")
+                self.assertEqual(v1, "modloader_safecut_v4")
                 self.assertEqual(calls, ["toolkit", "safecut_v4"])
                 expected_tk_sc = fake_sc(fake_tk(vanilla_bytes), 4)[0]
                 self.assertEqual(exe_path.read_bytes(), expected_tk_sc)
@@ -106,7 +106,7 @@ class TestModloaderPipeline(unittest.TestCase):
                 # 2) use_ucldr=True, need_js_hook=True => Toolkit ONLY (NEVER safecut!)
                 calls.clear()
                 v2 = pe_pipeline.ensure_exe_state(str(game_root), str(exe_path), use_ucldr=True, need_js_hook=True, safecut_tier=4)
-                self.assertEqual(v2, "toolkit")
+                self.assertEqual(v2, "modloader")
                 self.assertEqual(calls, ["toolkit"])
                 self.assertEqual(exe_path.read_bytes(), fake_tk(vanilla_bytes))
 
@@ -117,10 +117,10 @@ class TestModloaderPipeline(unittest.TestCase):
                 self.assertEqual(calls, ["safecut_v4"])
                 self.assertEqual(exe_path.read_bytes(), fake_sc(vanilla_bytes, 4)[0])
 
-                # 4) Cache hit on repeat switch back to toolkit_safecut_v4
+                # 4) Cache hit on repeat switch back to modloader_safecut_v4
                 calls.clear()
                 v4 = pe_pipeline.ensure_exe_state(str(game_root), str(exe_path), use_ucldr=False, need_js_hook=True, safecut_tier=4)
-                self.assertEqual(v4, "toolkit_safecut_v4")
+                self.assertEqual(v4, "modloader_safecut_v4")
                 self.assertEqual(calls, [])
                 self.assertEqual(exe_path.read_bytes(), expected_tk_sc)
 
@@ -129,10 +129,12 @@ class TestModloaderPipeline(unittest.TestCase):
                 self.assertEqual(v5, "vanilla")
                 self.assertEqual(exe_path.read_bytes(), vanilla_bytes)
 
-                # 6) Restore vanilla also removes speedmod.js
-                (bin_dir / "speedmod.js").write_text("// mod", encoding="utf-8")
+                # 6) Restore vanilla also removes modloader.js and legacy speedmod.js
+                (bin_dir / "modloader.js").write_text("// mod", encoding="utf-8")
+                (bin_dir / "speedmod.js").write_text("// legacy", encoding="utf-8")
                 self.assertTrue(pe_pipeline.restore_vanilla(str(game_root), str(exe_path)))
                 self.assertEqual(exe_path.read_bytes(), vanilla_bytes)
+                self.assertFalse((bin_dir / "modloader.js").exists())
                 self.assertFalse((bin_dir / "speedmod.js").exists())
 
     def test_pre_launch_end_to_end(self):
@@ -161,12 +163,12 @@ class TestModloaderPipeline(unittest.TestCase):
             logs: list[str] = []
             try:
                 with mock.patch.object(paths, "mods_dir", return_value=mods_dir), \
-                     mock.patch.object(pe_pipeline, "ensure_exe_state", return_value="toolkit_safecut_v4") as m_pe:
+                     mock.patch.object(pe_pipeline, "ensure_exe_state", return_value="modloader_safecut_v4") as m_pe:
                     ok = modloader.pre_launch(str(game_root), str(exe_path), log=logs.append, use_ucldr=False)
                     self.assertTrue(ok)
                     m_pe.assert_called_once()
-                    self.assertTrue((bin_dir / "speedmod.js").is_file())
-                    self.assertIn("var x = 42;", (bin_dir / "speedmod.js").read_text(encoding="utf-8"))
+                    self.assertTrue((bin_dir / "modloader.js").is_file())
+                    self.assertIn("var x = 42;", (bin_dir / "modloader.js").read_text(encoding="utf-8"))
             finally:
                 config._DEFAULT_STORE = orig_store
 

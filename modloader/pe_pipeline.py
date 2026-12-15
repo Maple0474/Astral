@@ -36,8 +36,8 @@ def _backup_paths(exe_name: str = "ssr-stove-shield.exe") -> tuple[Path, Path]:
 
 def _variant_key(use_ucldr: bool, need_js_hook: bool, safecut_tier: int) -> str:
     if use_ucldr:
-        return "toolkit" if need_js_hook else "vanilla"
-    return f"toolkit_safecut_v{safecut_tier}" if need_js_hook else f"safecut_v{safecut_tier}"
+        return "modloader" if need_js_hook else "vanilla"
+    return f"modloader_safecut_v{safecut_tier}" if need_js_hook else f"safecut_v{safecut_tier}"
 
 
 def _variant_cache_path(orig_sha256: str, variant: str) -> Path:
@@ -196,7 +196,7 @@ def ensure_exe_state(
             if need_js_hook:
                 work = toolkit_patch.patch_exe_bytes(work)
                 if log:
-                    log("[modloader] applied Toolkit RES(242,241) speedmod.js hook")
+                    log("[modloader] applied RES(242,241) modloader.js hook")
             if not use_ucldr:
                 work, sc_meta = safecut_patch.patch_exe_bytes(work, tier=tier)
                 if log:
@@ -241,9 +241,10 @@ def restore_vanilla(
     shutil.copyfile(src, tmp)
     os.replace(tmp, exe_path)
     if remove_speedmod:
-        sm = exe_path.parent / "speedmod.js"
-        if sm.is_file():
-            sm.unlink()
+        for script_name in ("modloader.js", "speedmod.js"):
+            sm = exe_path.parent / script_name
+            if sm.is_file():
+                sm.unlink()
     if log:
         log(f"[modloader] restored clean vanilla {exe_path.name}")
     return True

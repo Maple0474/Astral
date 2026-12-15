@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Template expansion, error-isolated composition, and atomic deployment of bin/speedmod.js."""
+"""Template expansion, error-isolated composition, and atomic deployment of bin/modloader.js."""
 from __future__ import annotations
 
 import json
@@ -14,6 +14,7 @@ from core import paths
 from modloader.models import ModManifest, ModManifestError
 from modloader.registry import get_mod_options
 
+LOADER_SCRIPT_NAME = "modloader.js"
 EMPTY_SPEEDMOD_HEADER = "// CZN ModLoader: no active mods\n"
 
 
@@ -87,12 +88,12 @@ def _wrap_mod_block(manifest: ModManifest, expanded_body: str, options: dict[str
     )
 
 
-def compose_speedmod_js(
+def compose_loader_js(
     enabled_mods: list[ModManifest],
     mod_states: dict[str, Any] | None = None,
     runtime_js_path: Path | None = None,
 ) -> tuple[str, list[str]]:
-    """Compose the full ``speedmod.js`` payload from active mods."""
+    """Compose the full ``modloader.js`` payload from active mods."""
     if not enabled_mods:
         return EMPTY_SPEEDMOD_HEADER, []
 
@@ -111,6 +112,9 @@ def compose_speedmod_js(
         loaded_ids.append(manifest.id)
 
     return "\n\n".join(parts) + "\n", loaded_ids
+
+
+compose_speedmod_js = compose_loader_js
 
 
 def check_js_syntax(content: str, node_bin: str | None = None) -> tuple[bool, str]:
@@ -145,23 +149,26 @@ def check_js_syntax(content: str, node_bin: str | None = None) -> tuple[bool, st
                 pass
 
 
-def write_speedmod_js(
+def write_loader_js(
     game_bin_dir: Path,
     content: str,
     check_syntax: bool = True,
     log: Callable[[str], None] | None = None,
 ) -> Path:
-    """Atomically write ``<game_bin_dir>/speedmod.js`` after optional syntax check."""
+    """Atomically write ``<game_bin_dir>/modloader.js`` after optional syntax check."""
     if check_syntax:
         ok, detail = check_js_syntax(content)
         if not ok:
-            raise RuntimeError(f"Composed speedmod.js failed syntax check: {detail}")
+            raise RuntimeError(f"Composed {LOADER_SCRIPT_NAME} failed syntax check: {detail}")
         if log and detail == "ok":
             log("[modloader] node --check passed")
 
     game_bin_dir.mkdir(parents=True, exist_ok=True)
-    target = game_bin_dir / "speedmod.js"
-    tmp = game_bin_dir / "speedmod.js.tmp"
+    target = game_bin_dir / LOADER_SCRIPT_NAME
+    tmp = game_bin_dir / f"{LOADER_SCRIPT_NAME}.tmp"
     tmp.write_text(content, encoding="utf-8", newline="\n")
     os.replace(tmp, target)
     return target
+
+
+write_speedmod_js = write_loader_js
