@@ -49,7 +49,7 @@ class _NOTIFYICONDATA(ctypes.Structure):
 class TrayIcon:
     """托盘图标：只负责显示与点击意图收集，不含任何业务逻辑。"""
 
-    def __init__(self, pending: "queue.Queue[str]", tooltip="CZN Launcher Lite",
+    def __init__(self, pending: "queue.Queue[str]", tooltip="Astral",
                  icon_path=None):
         self.pending = pending
         self._tooltip = tooltip

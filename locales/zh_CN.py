@@ -3,46 +3,107 @@
 from __future__ import annotations
 
 DEFAULT_HELP = (
-    "1. 首次使用：点「获取离线信息」自动探测游戏安装路径并写入配置；探测不到时点「选择游戏路径」，"
-    "在弹出的系统窗口里选中游戏根目录（包含 bin 子目录的那一层，选错层级会自动纠正）。\n"
-    "2. 登录二选一：「扫码登录」用手机 STOVE App 扫右侧二维码；「账号密码登录」输入 STOVE 账号密码，"
-    "若弹出验证码窗口，按提示在图上点选或旋转后提交。\n"
-    "3. 点「启动游戏」一键完成静默续期、令牌兑换、管道服务与游戏拉起；运行期间按钮显示「游戏运行中」，"
-    "关闭游戏后自动恢复。「停止」只中止当前任务，不影响已运行的游戏。\n"
-    "4. 「续期」用于凭据静默续期，需要已有本地凭据；「清空离线信息」删除本地凭据并恢复到分发初始状态。\n"
-    "5. state.json 内含登录凭据，等同账号密码，切勿上传。界面日志为明文（含凭据），"
-    "「导出日志」导出的反馈日志已脱敏，可直接发送。\n"
-    "6. 界面语言：点顶栏语言按钮可在中文与英文之间即时切换，设置会自动保存到 config.json。\n"
-    "7. 本作品仅供个人学习研究，禁止任何形式的商用；使用产生的一切法律纠纷与责任由使用者自行承担。"
+    "1. 首次使用：点底部「更多」→「获取离线信息」（或在「设置」页）自动探测安装路径并写入配置；"
+    "探测不到时点「选择游戏路径」（或点击主页顶部路径胶囊），选中包含 bin 子目录的根目录（选错层级会自动纠正）。\n"
+    "2. 三种登录方式：「扫码登录」用手机 STOVE App 扫主页弹出的二维码（推荐）；"
+    "「Google 登录」唤起默认浏览器完成 Google 授权；「账号密码登录」输入 STOVE 账号密码，"
+    "若弹出验证码窗口，按提示点选或旋转后提交。\n"
+    "3. 启动游戏：点「启动游戏」一键完成静默续期、令牌兑换、模组/补丁同步、管道服务与主程序拉起；"
+    "运行期间按钮显示「游戏运行中」，关闭后自动恢复。「停止」仅中止当前启动任务，不影响已运行的主程序。\n"
+    "4. 模组与双模式引导：在「模组」页可查看当前主程序修改状态，开关 ModLoader 与各模组"
+    "（支持 mods/ 下的模组包与单文件 .js），并切换「Safecut 直启」（默认，跳过 ucldr 引导器）或「ucldr」模式。"
+    "如需恢复原版，可在「设置」页点击「一键还原纯净 exe」。\n"
+    "5. 凭据与重置：「续期」用于静默刷新已有本地凭据；「清空离线信息」会删除本地凭据（state.json）"
+    "与临时产物并恢复初始状态。\n"
+    "6. 隐私与日志：state.json 内含登录凭据，等同账号密码，切勿外传。「日志」页显示明文运行日志（含凭据），"
+    "「导出日志」会生成已脱敏的反馈日志，可直接发送。\n"
+    "7. 界面与托盘：顶栏语言按钮可在中文与英文间即时切换；开启「托盘」后关闭窗口可隐藏到系统托盘"
+    "并保持后台管道会话，偏好均自动写入 config.json。\n"
+    "8. 本项目基于 GPL-3.0 开源，仅供个人学习研究，禁止任何形式的商业用途；使用产生的一切后果由使用者自行承担。"
 )
 
 MESSAGES: dict[str, str] = {
     # ---------------- 应用标题 / 顶栏 ----------------
-    "app.window_title": "ChaosZeroNightmareLauncher-Lite 卡厄思梦境极简启动器",
-    "app.subtitle": "Chaos Zero Nightmare · 第三方极简启动器",
+    "app.brand_name": "织梦",
+    "app.window_title": "织梦 · Astral",
+    "app.subtitle": "轻量化启动与模组加载器",
     "nav.help": "使用说明",
     "nav.lang_tooltip": "切换界面语言 / Switch language",
     "nav.tray": "托盘",
     "nav.home": "启动主页",
     "nav.mods": "模组",
+    "nav.logs": "日志",
     "nav.settings": "设置",
 
     # ---------------- 主页账号状态 / 模组页 / 设置页 ----------------
     "home.account_title": "账号状态",
     "home.account_logged_in": "已保存本地凭据：{nickname}",
-    "home.account_not_logged_in": "未登录（请扫码登录或账密登录）",
+    "home.account_not_logged_in": "未登录（请扫码、Google 或账密登录）",
     "home.account_guid": "GUID: {guid}",
+    "home.open_logs": "查看日志 →",
+    "home.latest_log_empty": "就绪，等待操作…",
+    "home.preview_video": "播放动画",
+    "home.stop_video": "停止动画",
+    "home.hero_title": "织梦",
+    "home.hero_tagline": "轻量化启动 · 双模式引导 · 一体化模组管理",
+    "home.more_actions": "更多",
+    "home.mode_badge": "{mode} · {mods} 个模组",
+    "home.mode_ucldr": "ucldr",
+    "home.mode_safecut": "Safecut 直启",
+    "home.quick_actions": "快捷操作",
+    "logs.title": "运行日志",
+    "logs.clear_btn": "清空显示",
 
     "mods.title": "模组管理",
-    "mods.patch_status_label": "主程序接口补丁",
+    "mods.patch_status_label": "当前游戏 EXE 修改情况",
     "mods.patch_status_unpatched": "未打补丁",
-    "mods.patch_status_coming_soon": "即将支持（模组加载器后端开发中）",
-    "mods.open_user_dir": "打开外部 Mod 目录",
-    "mods.open_user_dir_log": "[*] 打开外部 Mod 目录: {path}",
-    "mods.open_user_dir_err": "[x] 打开外部 Mod 目录失败：{err}",
-    "mods.empty_title": "暂无已加载模组",
-    "mods.empty_desc": "模组加载器后端（modloader）准备中；未来可在此开关内置与外部 Mod 并配置独立参数。",
+    "mods.patch_status_vanilla": "原版纯净 (Vanilla)",
+    "mods.patch_status_modloader": "已注入 ModLoader (modloader.js)",
+    "mods.patch_status_legacy_toolkit": "旧版 Toolkit 补丁 (speedmod.js)",
+    "mods.patch_status_safecut": "已激活 Safecut (直启去弹窗)",
+    "mods.patch_status_modloader_safecut": "ModLoader + Safecut (共存)",
+    "mods.patch_status_legacy_toolkit_safecut": "旧版 Toolkit + Safecut (建议重启同步为 modloader.js)",
+    "mods.patch_status_missing": "未找到游戏主程序",
+    "mods.patch_status_unknown": "未知修改状态",
+    "mods.patch_status_checking": "正在后台检测主程序…",
+    "mods.patch_status_coming_soon": "启动游戏时将按当前开关自动同步主程序补丁与 modloader.js",
+    "mods.author_label": "作者：{author}",
+    "mods.exe_detail_file": "主程序：{name}（{size}，SHA256 {sha}）",
+    "mods.exe_detail_hook": "JS 入口 Hook：{hook} ｜ {script}",
+    "mods.exe_detail_safecut": "Safecut 原生补丁：{state}",
+    "mods.exe_detail_backup": "原版备份：{backup} ｜ 相对原版改动：{diff}",
+    "mods.exe_detail_plan": "下次启动将同步为：{plan}",
+    "mods.hook_modloader": "modloader.js (.rsrc 引导已就绪)",
+    "mods.hook_legacy": "speedmod.js (旧版引导，启动将自动升级)",
+    "mods.hook_none": "无 (未注入 JS 引导)",
+    "mods.script_present": "bin\\modloader.js 存在 ({size})",
+    "mods.script_missing": "bin\\modloader.js 未生成",
+    "mods.safecut_on": "已激活 (.text/.rdata 原生去弹窗)",
+    "mods.safecut_off": "未激活 (原版 .text)",
+    "mods.backup_ready": "已有 .orig ({sha})",
+    "mods.backup_none": "暂无 (首次从原版启动自动备份)",
+    "mods.diff_bytes": "{bytes} 字节{sections}",
+    "mods.diff_none": "0 字节 (与原版一致)",
+    "mods.diff_unknown": "未知 (缺少原版参照)",
+    "mods.plan_vanilla": "纯净原版 (ucldr + 无模组)",
+    "mods.plan_modloader": "ModLoader 引导 (ucldr + {count} 个模组)",
+    "mods.plan_safecut": "Safecut V{tier} 直启 (跳过 ucldr + 无模组)",
+    "mods.plan_modloader_safecut": "ModLoader + Safecut V{tier} (跳过 ucldr + {count} 个模组)",
+    "mods.master_enable_label": "启用模组加载器（关闭则以原版无 JS 模组方式启动）",
+    "mods.use_ucldr_label": "拉起 ucldr 引导器（关闭则直启主程序并自动激活 Safecut）",
+    "mods.use_ucldr_hint_on": "已开启 ucldr：不叠加 Safecut，仅在启用模组时注入 modloader.js 引导",
+    "mods.use_ucldr_hint_off": "已跳过 ucldr：启动前自动激活 Safecut 移除反作弊弹窗",
+    "mods.refresh_btn": "刷新列表",
+    "mods.open_user_dir": "打开 mods 目录",
+    "mods.open_user_dir_log": "[*] 打开 mods 目录: {path}",
+    "mods.open_user_dir_err": "[x] 打开 mods 目录失败：{err}",
+    "mods.empty_title": "mods 目录暂无模组",
+    "mods.empty_desc": "把含 mod.json 的模组文件夹或单文件 .js 放入 mods 目录后点「刷新列表」。",
     "mods.card_no_params": "暂无可配置参数",
+    "mods.toggle_log": "[*] 模组 {mod_id} 已{state}",
+    "mods.option_log": "[*] 模组 {mod_id} 选项 {key} = {value}",
+    "mods.master_log": "[*] 模组加载器总开关已{state}",
+    "mods.ucldr_log": "[*] ucldr 启动模式已{state}",
 
     "settings.title": "设置",
     "settings.section_game": "游戏目录与设备信息",
@@ -53,8 +114,11 @@ MESSAGES: dict[str, str] = {
     "settings.tray_enable_label": "启用系统托盘（关闭窗口时询问隐藏到托盘）",
     "settings.tray_confirm_label": "隐藏到托盘前弹窗确认",
     "settings.restore_exe_btn": "一键还原纯净 exe",
-    "settings.restore_exe_hint": "从 backups 还原未打补丁的原始游戏主程序（模组加载器就绪后启用）",
+    "settings.restore_exe_hint": "从 backups 还原未打补丁的原始游戏主程序，并清理 modloader.js",
     "settings.restore_exe_unavailable": "[!] 模组加载器尚未就绪，当前无需还原纯净 exe",
+    "settings.restore_exe_ok": "[+] 已从备份还原纯净游戏主程序并清理 modloader.js",
+    "settings.restore_exe_no_backup": "[!] 未找到纯净原始备份 (.orig)，无法还原",
+    "settings.restore_exe_err": "[x] 还原纯净游戏主程序失败：{err}",
 
     # ---------------- 按钮通用 ----------------
     "btn.launch": "启动游戏",
@@ -64,6 +128,7 @@ MESSAGES: dict[str, str] = {
     "btn.collect_offline": "获取离线信息",
     "btn.clear_offline": "清空离线信息",
     "btn.qr_login": "扫码登录",
+    "btn.google_login": "Google 登录",
     "btn.pwd_login": "账号密码登录",
     "btn.choose_path": "选择游戏路径",
     "btn.export_log": "导出日志",
@@ -97,6 +162,8 @@ MESSAGES: dict[str, str] = {
     "word.no": "无",
     "word.qr_expired": "已过期",
     "word.qr_closed": "已关闭",
+    "word.enabled": "启用",
+    "word.disabled": "停用",
 
     # ---------------- 状态栏 ----------------
     "status.ready": "状态: 就绪",
@@ -109,6 +176,8 @@ MESSAGES: dict[str, str] = {
     "status.requesting_qr": "状态: 申请二维码…",
     "status.waiting_qr": "状态: 等待手机扫码…",
     "status.logged_in_qr": "状态: 已登录 (扫码)",
+    "status.waiting_google": "状态: 等待浏览器完成 Google 授权…",
+    "status.logged_in_google": "状态: 已登录 (Google)",
     "status.logging_in_pwd": "状态: 账号密码登录中…",
     "status.waiting_captcha": "状态: 等待验证码…",
     "status.captcha_missing": "状态: 验证码模块缺失",
@@ -186,7 +255,7 @@ MESSAGES: dict[str, str] = {
     "help.default": DEFAULT_HELP,
     "help.unconfigured": (
         "使用说明待配置。\n\n"
-        "在 config.json 的 \"gui\": {{ \"help_text\": \"...\" }} 里填入\n"
+        "在 config.json 的 \"ui\": {{ \"help_text\": \"...\" }} 里填入\n"
         "纯文本内容(支持多行), 保存后重新打开本窗口即可。"
     ),
 
@@ -236,6 +305,10 @@ MESSAGES: dict[str, str] = {
     "gui.log.qr_regenerating": "[-] 二维码{reason} — 重新生成",
     "gui.log.qr_cancelled": "[*] 扫码已取消",
     "gui.log.qr_ok": "[+] 扫码登录成功 member_no={member_no} guid={guid}(启动器级) nickname={nickname}",
+    "gui.log.google_intro": "[*] Google 登录：即将打开默认浏览器进行授权…",
+    "gui.log.google_open_browser": "[*] 已打开浏览器进行 Google 授权（若未弹出请手动访问）：{url}",
+    "gui.log.google_cancelled": "[*] 已取消 Google 登录",
+    "gui.log.google_ok": "[+] Google 登录成功 member_no={member_no} guid={guid}(启动器级) nickname={nickname}",
     "gui.log.pwd_intro": "[*] 账号密码登录（provider_cd=SO）",
     "gui.log.cancelled": "[*] 已取消",
     "gui.log.login_failed": "[x] 登录失败 code={code} msg={msg}",
@@ -311,6 +384,7 @@ MESSAGES: dict[str, str] = {
     "stage.startup": "启动",
     "stage.silent_renew": "静默续期",
     "stage.qr_login": "扫码登录",
+    "stage.google_login": "Google 登录",
     "stage.pwd_login": "账号密码登录",
     "stage.launch_game": "启动游戏",
     "stage.collect_offline": "获取离线信息",
@@ -351,12 +425,12 @@ MESSAGES: dict[str, str] = {
     "cfg.read_err": "读取 config.json 异常：{err!r}",
 
     # ---------------- czn_lite.py：会话与反馈日志 ----------------
-    "report.session_header": "CZN Launcher Lite 会话日志（已脱敏）\n",
+    "report.session_header": "织梦 会话日志（已脱敏）\n",
     "report.session_meta": "启动 {time} | 版本 {version} | 脱敏 {redaction}\n",
     "report.unspecified": "(未标注)",
     "report.redact_off": "关（明文）",
     "report.redact_on": "开",
-    "report.title": "CZN Launcher Lite 反馈日志",
+    "report.title": "织梦 反馈日志",
     "report.generated_at": "生成时间 : {time}",
     "report.version": "版本     : {version}",
     "report.executable": "可执行   : {exe}",
@@ -450,6 +524,9 @@ MESSAGES: dict[str, str] = {
     "launch.already_running": "[+] 检测到 {exe} 已在运行，视为已拉起",
     "launch.createproc_ok": "[launch] 游戏进程已创建（CreateProcessW，pid={pid}）",
     "launch.failed_detail": "[x] 拉起失败：{err}（file={file} dir={dir}）",
+    "launch.ucldr_missing": "[x] 找不到 ucldr 引导器：{exe}",
+    "launch.ucldr_ok": "[launch] 已通过 ucldr 拉起游戏（pid={pid}）",
+    "launch.uac_fallback": "[launch] 检测到需要管理员权限，已通过 UAC 提权拉起",
     "launch.diag_stdout": "[launch] 诊断模式：stdout/stderr → {path}",
     "launch.main_pid": "[launch] 主程序 pid={pid}",
     "launch.no_game_token_warn": "[!] 缺少游戏级令牌，回退启动器级（游戏后端将报 41002）",

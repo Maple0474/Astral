@@ -1,8 +1,8 @@
 @echo off
 rem ============================================================
-rem  czn-lite FLET GUI build script (PyInstaller, all deps bundled)
+rem  Astral FLET GUI build script (PyInstaller, all deps bundled)
 rem  usage:  build_flet.bat          -> onedir (recommended)
-rem  output: dist\czn-lite-flet\czn-lite-flet.exe
+rem  output: dist\Astral\Astral.exe
 rem  NOTE: config.json is copied next to the exe automatically.
 rem  NOTE: this file MUST stay pure ASCII (cmd mis-parses UTF-8).
 rem  NOTE: OFFLINE BY DESIGN - the Flet 1.0 desktop client (flet-windows.zip)
@@ -14,8 +14,9 @@ rem ============================================================
 setlocal
 cd /d "%~dp0"
 
-echo === czn-lite FLET GUI build ===
+echo === Astral FLET GUI build ===
 
+set APP_NAME=Astral
 set FLET_VER=1.0.3
 if not exist vendor\flet-windows.zip (
     echo [x] missing vendor\flet-windows.zip - the package would need network on first run.
@@ -60,7 +61,7 @@ if errorlevel 1 (
 )
 
 echo [3/4] building (this takes 1-3 minutes)...
-set ARGS=--noconfirm --clean --windowed --name czn-lite-flet --icon assets\icon.ico --collect-all flet --collect-all flet_desktop --collect-all flet_video --collect-all curl_cffi --exclude-module numpy --exclude-module customtkinter --add-data "vendor\flet-windows.zip;flet_desktop/app" --add-data "mods;mods"
+set ARGS=--noconfirm --clean --windowed --uac-admin --name %APP_NAME% --icon assets\icon.ico --collect-all flet --collect-all flet_desktop --collect-all flet_video --collect-all curl_cffi --exclude-module numpy --exclude-module customtkinter --add-data "vendor\flet-windows.zip;flet_desktop/app" --add-data "modloader\runtime.js;modloader"
 py -m PyInstaller %ARGS% main.py
 if errorlevel 1 (
     echo [x] build failed
@@ -69,29 +70,32 @@ if errorlevel 1 (
 )
 
 echo [4/4] placing config files...
-copy /y config.json dist\czn-lite-flet\ >nul
-mkdir dist\czn-lite-flet\assets\videos >nul 2>nul
-copy /y assets\videos\*.mp4 dist\czn-lite-flet\assets\videos\ >nul
-copy /y assets\icon.ico dist\czn-lite-flet\assets\ >nul
+copy /y config.json dist\%APP_NAME%\ >nul
+if exist mods (
+    xcopy /e /i /y mods dist\%APP_NAME%\mods >nul
+)
+mkdir dist\%APP_NAME%\assets\videos >nul 2>nul
+copy /y assets\videos\*.mp4 dist\%APP_NAME%\assets\videos\ >nul
+copy /y assets\icon.ico dist\%APP_NAME%\assets\ >nul
 rem 512 px copy of the 2048 px icon.png for linux_desktop_icon.py (sharp
 rem taskbar icon on Linux, ~0.5 MB instead of 5.5 MB). Pillow is required above.
-py -c "from PIL import Image; Image.open(r'assets\icon.png').convert('RGBA').resize((512, 512), Image.Resampling.LANCZOS).save(r'dist\czn-lite-flet\assets\icon.png', optimize=True)"
+py -c "from PIL import Image; Image.open(r'assets\icon.png').convert('RGBA').resize((512, 512), Image.Resampling.LANCZOS).save(r'dist\%APP_NAME%\assets\icon.png', optimize=True)"
 if errorlevel 1 (
     echo [x] could not make the 512 px icon.png
     pause
     exit /b 1
 )
-copy /y core\platform_utils.py dist\czn-lite-flet\linux_desktop_icon.py >nul
+copy /y core\platform_utils.py dist\%APP_NAME%\linux_desktop_icon.py >nul
 if exist assets\fonts (
-    mkdir dist\czn-lite-flet\assets\fonts >nul 2>nul
-    copy /y assets\fonts\*.* dist\czn-lite-flet\assets\fonts\ >nul
+    mkdir dist\%APP_NAME%\assets\fonts >nul 2>nul
+    copy /y assets\fonts\*.* dist\%APP_NAME%\assets\fonts\ >nul
 )
-if not exist dist\czn-lite-flet\_internal\flet_desktop\app\flet-windows.zip (
+if not exist dist\%APP_NAME%\_internal\flet_desktop\app\flet-windows.zip (
     echo [x] bundled client missing in dist - package is NOT offline-capable.
     pause
     exit /b 1
 )
-echo [+] bundled flet client: dist\czn-lite-flet\_internal\flet_desktop\app\flet-windows.zip
-echo [+] DONE: dist\czn-lite-flet\czn-lite-flet.exe
+echo [+] bundled flet client: dist\%APP_NAME%\_internal\flet_desktop\app\flet-windows.zip
+echo [+] DONE: dist\%APP_NAME%\%APP_NAME%.exe
 echo     distribution = zip the dist folder and send it
 pause

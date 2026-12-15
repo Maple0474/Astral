@@ -162,6 +162,115 @@ class TestLauncherAuthAndRunner(unittest.TestCase):
             self.assertFalse(ok)
             m_launch.assert_not_called()
 
+    def test_launch_with_ucldr_toggle(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            game_root = Path(tmp) / "CZN"
+            bin_dir = game_root / "bin"
+            bin_dir.mkdir(parents=True)
+            exe = bin_dir / "ssr-stove-shield.exe"
+            exe.write_bytes(b"MZ")
+            ucldr = bin_dir / "ucldr_ChaosZeroNightmare_GL_loader_x64.exe"
+            ucldr.write_bytes(b"MZ")
+
+            with mock.patch.object(game, "get_install_root", return_value=str(game_root)), \
+                 mock.patch.object(game, "get_game_exe_path", return_value=str(exe)), \
+                 mock.patch.object(modloader, "pre_launch", return_value=True) as m_pre, \
+                 mock.patch("launcher.runner.subprocess.Popen") as m_popen:
+                m_popen.return_value = types.SimpleNamespace(pid=4321)
+                ok = runner.launch_with_pipeline({"TEST_VAR": "1"}, use_ucldr=True)
+                self.assertTrue(ok)
+                self.assertEqual(m_pre.call_args.kwargs.get("use_ucldr"), True)
+                m_popen.assert_called_once()
+                cmd = m_popen.call_args.args[0]
+                self.assertEqual(cmd, [str(ucldr), r"bin\ssr-stove-shield.exe"])
+                self.assertEqual(m_popen.call_args.kwargs.get("cwd"), str(game_root))
+
+            ucldr.unlink()
+            with mock.patch.object(game, "get_install_root", return_value=str(game_root)), \
+                 mock.patch.object(game, "get_game_exe_path", return_value=str(exe)), \
+                 mock.patch.object(modloader, "pre_launch", return_value=True):
+                self.assertFalse(runner.launch_with_pipeline({}, use_ucldr=True))
+
+    def test_launch_ucldr_winerror_740_uac_fallback(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            game_root = Path(tmp) / "CZN"
+            bin_dir = game_root / "bin"
+            bin_dir.mkdir(parents=True)
+            exe = bin_dir / "ssr-stove-shield.exe"
+            exe.write_bytes(b"MZ")
+            ucldr = bin_dir / "ucldr_ChaosZeroNightmare_GL_loader_x64.exe"
+            ucldr.write_bytes(b"MZ")
+
+            err_740 = OSError(740, "Elevation required")
+            err_740.winerror = 740
+            with mock.patch.object(game, "get_install_root", return_value=str(game_root)), \
+                 mock.patch.object(game, "get_game_exe_path", return_value=str(exe)), \
+                 mock.patch.object(modloader, "pre_launch", return_value=True), \
+                 mock.patch("launcher.runner.subprocess.Popen", side_effect=err_740), \
+                 mock.patch("launcher.runner._launch_via_shellexec", return_value=(True, 0, 999)) as m_sh:
+                ok = runner.launch_with_pipeline({}, use_ucldr=True)
+                self.assertTrue(ok)
+                m_sh.assert_called_once()
+                self.assertEqual(m_sh.call_args.kwargs.get("verb"), "runas")
+
+    def test_signin_google_oauth_flow(self):
+        st = auth.StoveAuth()
+        fake_resps = [
+            types.SimpleNamespace(
+                status_code=200,
+                json=lambda: {
+                    "code": 0,
+                    "value": {
+                        "popup_url": "https://accounts.google.com/o/oauth2/auth?state=ST123",
+                        "state": "ST123",
+                    },
+                },
+            ),
+            types.SimpleNamespace(
+                status_code=200,
+                json=lambda: {"code": 91032, "message": "not signed yet"},
+            ),
+            types.SimpleNamespace(
+                status_code=200,
+                json=lambda: {"code": 0, "value": {"sns_access_token": "GOOGLE_SNS_TOK"}},
+            ),
+            types.SimpleNamespace(
+                status_code=200,
+                json=lambda: {
+                    "code": 0,
+                    "value": {
+                        "access_token": "LA_GP_TOKEN",
+                        "refresh_token": "LR_GP_TOKEN",
+                        "expire_in": 21600,
+                        "member": {
+                            "member_no": 888001,
+                            "guid": 999002,
+                            "nickname": "GoogleUser",
+                            "country_cd": "HK",
+                        },
+                    },
+                },
+            ),
+        ]
+        idx = {"i": 0}
+
+        def fake_req(method, url, **kw):
+            r = fake_resps[idx["i"]]
+            idx["i"] += 1
+            return r
+
+        with mock.patch.object(st.s, "post", side_effect=lambda u, **kw: fake_req("POST", u, **kw)), \
+             mock.patch.object(st.s, "get", side_effect=lambda u, **kw: fake_req("GET", u, **kw)), \
+             mock.patch("launcher.auth.webbrowser.open") as m_open, \
+             mock.patch("launcher.auth.time.sleep", return_value=None):
+            res = st.signin_google(timeout_sec=30)
+            self.assertIsNotNone(res)
+            m_open.assert_called_once()
+            self.assertEqual(st.signin_provider_cd, "GP")
+            self.assertEqual(st.launcher_access, "LA_GP_TOKEN")
+            self.assertEqual(st.launcher_refresh, "LR_GP_TOKEN")
+            self.assertEqual(str(st.member_no), "888001")
+
 
 if __name__ == "__main__":
     unittest.main()

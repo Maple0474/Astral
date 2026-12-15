@@ -3,58 +3,121 @@
 from __future__ import annotations
 
 DEFAULT_HELP = (
-    "1. First run: click \"Collect offline info\" to auto-detect the game install "
-    "path and save it to the config. If nothing is found, click \"Choose game "
-    "path\" and pick the game root folder in the system dialog (the folder that "
-    "contains the bin sub-folder; a wrong level is corrected automatically).\n"
-    "2. Log in with either method: \"QR login\" — scan the QR code on the right "
-    "with the STOVE mobile app; \"Password login\" — enter your STOVE account and "
-    "password, and if a captcha window pops up, click / rotate the image as "
-    "instructed and submit.\n"
-    "3. Click \"Launch game\": silent token renewal, token exchange, pipe service "
-    "and game launch happen in one go. While the game runs the button shows "
-    "\"Game running\" and goes back to normal after you close the game. \"Stop\" "
-    "only aborts the current task; it does not affect a game that is already "
-    "running.\n"
-    "4. \"Renew\" silently refreshes your saved credentials (requires a previous "
-    "login). \"Clear offline info\" deletes local credentials and resets the "
-    "launcher to its freshly-unpacked state.\n"
-    "5. state.json contains your login credentials — treat it like your password "
-    "and never upload it. The on-screen log is plain text (includes credentials); "
-    "\"Export log\" writes a redacted feedback log that is safe to share.\n"
-    "6. Language: use the language button in the top bar to switch between "
-    "Chinese and English instantly; the preference is saved to config.json.\n"
-    "7. This project is for personal study only; any commercial use is "
-    "prohibited. You bear all legal responsibility arising from its use."
+    "1. First run: open \"More\" → \"Collect offline info\" (or go to \"Settings\") "
+    "to auto-detect the install path and save it to config.json. If nothing is found, "
+    "click \"Choose game path\" (or the top path pill) and pick the root folder that "
+    "contains the bin sub-folder (wrong nesting levels are corrected automatically).\n"
+    "2. Three login methods: \"QR login\" — scan the QR overlay on the home screen "
+    "with the STOVE mobile app (recommended); \"Google login\" — authorize in your "
+    "default browser; \"Password login\" — enter your STOVE account and password, "
+    "and solve the interactive click/rotate captcha window if prompted.\n"
+    "3. Launch game: click \"Launch game\" to perform silent token renewal, token "
+    "exchange, ModLoader/patch sync, pipe service startup, and launch in one go. "
+    "While running the button shows \"Game running\" and resets once you exit. "
+    "\"Stop\" only cancels the current launcher task and does not close an already "
+    "running process.\n"
+    "4. Mods & dual boot modes: open the \"Mods\" tab to inspect executable patch "
+    "status, toggle ModLoader and individual mods (supports mod.json packages and "
+    "standalone .js files under mods/), and switch between \"Safecut Direct\" "
+    "(default, bypasses ucldr) and \"ucldr\" boot mode. Use \"Restore clean exe\" "
+    "in \"Settings\" anytime to revert to the vanilla backup.\n"
+    "5. Credentials & reset: \"Renew\" silently refreshes saved credentials; "
+    "\"Clear offline info\" removes local credentials (state.json) and runtime "
+    "artifacts to reset the launcher.\n"
+    "6. Privacy & logs: state.json holds your login credentials — treat it like "
+    "your password and never share it. The \"Logs\" tab shows plain text (including "
+    "credentials); \"Export log\" writes a redacted feedback log safe to share.\n"
+    "7. Language & tray: use the top-bar language button to switch between Chinese "
+    "and English instantly; enable \"Tray\" to hide to the system tray while keeping "
+    "the background pipe session alive. Preferences are saved automatically to "
+    "config.json.\n"
+    "8. This project is open-source under GPL-3.0 for personal study and research "
+    "only; commercial use is prohibited. You assume all responsibility arising from "
+    "its use."
 )
 
 MESSAGES: dict[str, str] = {
     # ---------------- App title / top bar ----------------
-    "app.window_title": "ChaosZeroNightmareLauncher-Lite — Chaos Zero Nightmare minimal launcher",
-    "app.subtitle": "Chaos Zero Nightmare · third-party minimal launcher",
+    "app.brand_name": "Astral",
+    "app.window_title": "Astral",
+    "app.subtitle": "Lightweight Launcher & ModLoader",
     "nav.help": "Help",
     "nav.lang_tooltip": "Switch language / 切换界面语言",
     "nav.tray": "Tray",
     "nav.home": "Home",
     "nav.mods": "Mods",
+    "nav.logs": "Logs",
     "nav.settings": "Settings",
 
     # ---------------- Home account status / Mods / Settings ----------------
     "home.account_title": "Account status",
     "home.account_logged_in": "Credentials saved: {nickname}",
-    "home.account_not_logged_in": "Not logged in (use QR or Password login)",
+    "home.account_not_logged_in": "Not logged in (QR, Google, or Password)",
     "home.account_guid": "GUID: {guid}",
+    "home.open_logs": "Open logs →",
+    "home.latest_log_empty": "Ready, waiting for action…",
+    "home.preview_video": "Play video",
+    "home.stop_video": "Stop video",
+    "home.hero_title": "Astral",
+    "home.hero_tagline": "Lightweight Launch · Dual-Mode Boot · Unified ModLoader",
+    "home.more_actions": "More",
+    "home.mode_badge": "{mode} · {mods} mods",
+    "home.mode_ucldr": "ucldr",
+    "home.mode_safecut": "Safecut Direct",
+    "home.quick_actions": "Quick actions",
+    "logs.title": "Runtime logs",
+    "logs.clear_btn": "Clear view",
 
     "mods.title": "Mods",
-    "mods.patch_status_label": "Executable interface patch",
+    "mods.patch_status_label": "Game EXE modification status",
     "mods.patch_status_unpatched": "Unpatched",
-    "mods.patch_status_coming_soon": "Coming soon (modloader backend in progress)",
-    "mods.open_user_dir": "Open external Mods folder",
-    "mods.open_user_dir_log": "[*] Opening external Mods folder: {path}",
-    "mods.open_user_dir_err": "[x] Failed to open external Mods folder: {err}",
-    "mods.empty_title": "No mods loaded yet",
-    "mods.empty_desc": "The modloader backend is being prepared; built-in and external mods with per-mod parameters will appear here.",
+    "mods.patch_status_vanilla": "Vanilla (clean)",
+    "mods.patch_status_modloader": "ModLoader hook (modloader.js)",
+    "mods.patch_status_legacy_toolkit": "Legacy Toolkit hook (speedmod.js)",
+    "mods.patch_status_safecut": "Safecut active (direct launch)",
+    "mods.patch_status_modloader_safecut": "ModLoader + Safecut",
+    "mods.patch_status_legacy_toolkit_safecut": "Legacy Toolkit + Safecut (upgrades on launch)",
+    "mods.patch_status_missing": "Game exe not found",
+    "mods.patch_status_unknown": "Unknown modified state",
+    "mods.patch_status_checking": "Checking game executable…",
+    "mods.patch_status_coming_soon": "Patches and modloader.js are synced automatically on launch.",
+    "mods.author_label": "by {author}",
+    "mods.exe_detail_file": "Executable: {name} ({size}, SHA256 {sha})",
+    "mods.exe_detail_hook": "JS entry hook: {hook} | {script}",
+    "mods.exe_detail_safecut": "Safecut native patch: {state}",
+    "mods.exe_detail_backup": "Vanilla backup: {backup} | Diff vs vanilla: {diff}",
+    "mods.exe_detail_plan": "Next launch target: {plan}",
+    "mods.hook_modloader": "modloader.js (.rsrc boot hook ready)",
+    "mods.hook_legacy": "speedmod.js (legacy hook, upgrades on launch)",
+    "mods.hook_none": "None (no JS hook)",
+    "mods.script_present": "bin\\modloader.js present ({size})",
+    "mods.script_missing": "bin\\modloader.js not generated",
+    "mods.safecut_on": "Active (.text/.rdata popup bypass)",
+    "mods.safecut_off": "Inactive (vanilla .text)",
+    "mods.backup_ready": ".orig ready ({sha})",
+    "mods.backup_none": "None (auto-backed up on first vanilla launch)",
+    "mods.diff_bytes": "{bytes} B{sections}",
+    "mods.diff_none": "0 B (identical to vanilla)",
+    "mods.diff_unknown": "Unknown (no vanilla reference)",
+    "mods.plan_vanilla": "Clean vanilla (ucldr + no mods)",
+    "mods.plan_modloader": "ModLoader hook (ucldr + {count} mods)",
+    "mods.plan_safecut": "Safecut V{tier} direct (skip ucldr + no mods)",
+    "mods.plan_modloader_safecut": "ModLoader + Safecut V{tier} (skip ucldr + {count} mods)",
+    "mods.master_enable_label": "Enable ModLoader (off = launch vanilla without JS mods)",
+    "mods.use_ucldr_label": "Launch via ucldr (off = direct launch with auto Safecut)",
+    "mods.use_ucldr_hint_on": "ucldr ON: Safecut is disabled; only modloader.js hook is applied when mods are enabled",
+    "mods.use_ucldr_hint_off": "ucldr OFF: Safecut is automatically activated before launch to suppress popups",
+    "mods.refresh_btn": "Refresh",
+    "mods.open_user_dir": "Open mods folder",
+    "mods.open_user_dir_log": "[*] Opening mods folder: {path}",
+    "mods.open_user_dir_err": "[x] Failed to open mods folder: {err}",
+    "mods.empty_title": "No mods in mods/ folder",
+    "mods.empty_desc": "Place mod folders (with mod.json) or standalone .js files into mods/ and click Refresh.",
     "mods.card_no_params": "No configurable parameters",
+    "mods.toggle_log": "[*] Mod {mod_id} {state}",
+    "mods.option_log": "[*] Mod {mod_id} option {key} = {value}",
+    "mods.master_log": "[*] ModLoader master switch {state}",
+    "mods.ucldr_log": "[*] ucldr launch mode {state}",
 
     "settings.title": "Settings",
     "settings.section_game": "Game path & device info",
@@ -65,8 +128,11 @@ MESSAGES: dict[str, str] = {
     "settings.tray_enable_label": "Enable system tray (ask to hide on window close)",
     "settings.tray_confirm_label": "Ask for confirmation before hiding to tray",
     "settings.restore_exe_btn": "Restore clean exe",
-    "settings.restore_exe_hint": "Restore the unpatched original game executable from backups (available once modloader is ready)",
+    "settings.restore_exe_hint": "Restore the unpatched original game executable from backups and remove modloader.js",
     "settings.restore_exe_unavailable": "[!] Modloader is not available yet; no patched exe to restore",
+    "settings.restore_exe_ok": "[+] Restored clean game executable from backup and removed modloader.js",
+    "settings.restore_exe_no_backup": "[!] No clean .orig backup found, cannot restore",
+    "settings.restore_exe_err": "[x] Failed to restore clean executable: {err}",
 
     # ---------------- Common buttons ----------------
     "btn.launch": "Launch game",
@@ -76,6 +142,7 @@ MESSAGES: dict[str, str] = {
     "btn.collect_offline": "Collect offline info",
     "btn.clear_offline": "Clear offline info",
     "btn.qr_login": "QR login",
+    "btn.google_login": "Google login",
     "btn.pwd_login": "Password login",
     "btn.choose_path": "Choose game path",
     "btn.export_log": "Export log",
@@ -109,6 +176,8 @@ MESSAGES: dict[str, str] = {
     "word.no": "no",
     "word.qr_expired": "expired",
     "word.qr_closed": "closed",
+    "word.enabled": "enabled",
+    "word.disabled": "disabled",
 
     # ---------------- Status bar ----------------
     "status.ready": "Status: ready",
@@ -121,6 +190,8 @@ MESSAGES: dict[str, str] = {
     "status.requesting_qr": "Status: requesting QR code…",
     "status.waiting_qr": "Status: waiting for phone scan…",
     "status.logged_in_qr": "Status: logged in (QR)",
+    "status.waiting_google": "Status: waiting for Google auth in browser…",
+    "status.logged_in_google": "Status: logged in (Google)",
     "status.logging_in_pwd": "Status: logging in with password…",
     "status.waiting_captcha": "Status: waiting for captcha…",
     "status.captcha_missing": "Status: captcha module missing",
@@ -204,7 +275,7 @@ MESSAGES: dict[str, str] = {
     "help.unconfigured": (
         "No help text configured.\n\n"
         "Put plain text (multi-line is fine) into "
-        "config.json → \"gui\": {{ \"help_text_en\": \"...\" }}, save, and reopen "
+        "config.json → \"ui\": {{ \"help_text_en\": \"...\" }}, save, and reopen "
         "this window."
     ),
 
@@ -260,6 +331,10 @@ MESSAGES: dict[str, str] = {
     "gui.log.qr_regenerating": "[-] QR code {reason} — regenerating",
     "gui.log.qr_cancelled": "[*] QR login cancelled",
     "gui.log.qr_ok": "[+] QR login succeeded member_no={member_no} guid={guid} (launcher level) nickname={nickname}",
+    "gui.log.google_intro": "[*] Google login: opening default browser for authorization…",
+    "gui.log.google_open_browser": "[*] Opened browser for Google login (open manually if needed): {url}",
+    "gui.log.google_cancelled": "[*] Google login cancelled",
+    "gui.log.google_ok": "[+] Google login succeeded member_no={member_no} guid={guid} (launcher level) nickname={nickname}",
     "gui.log.pwd_intro": "[*] Password login (provider_cd=SO)",
     "gui.log.cancelled": "[*] Cancelled",
     "gui.log.login_failed": "[x] Login failed code={code} msg={msg}",
@@ -336,6 +411,7 @@ MESSAGES: dict[str, str] = {
     "stage.startup": "startup",
     "stage.silent_renew": "silent renew",
     "stage.qr_login": "QR login",
+    "stage.google_login": "Google login",
     "stage.pwd_login": "password login",
     "stage.launch_game": "launch game",
     "stage.collect_offline": "collect offline info",
@@ -376,12 +452,12 @@ MESSAGES: dict[str, str] = {
     "cfg.read_err": "error reading config.json: {err!r}",
 
     # ---------------- czn_lite.py: session & feedback logs ----------------
-    "report.session_header": "CZN Launcher Lite session log (redacted)\n",
+    "report.session_header": "Astral session log (redacted)\n",
     "report.session_meta": "started {time} | version {version} | redaction {redaction}\n",
     "report.unspecified": "(unspecified)",
     "report.redact_off": "off (plain text)",
     "report.redact_on": "on",
-    "report.title": "CZN Launcher Lite feedback log",
+    "report.title": "Astral feedback log",
     "report.generated_at": "Generated : {time}",
     "report.version": "Version   : {version}",
     "report.executable": "Executable: {exe}",
@@ -476,6 +552,9 @@ MESSAGES: dict[str, str] = {
     "launch.already_running": "[+] {exe} is already running, treating as launched",
     "launch.createproc_ok": "[launch] game process created (CreateProcessW, pid={pid})",
     "launch.failed_detail": "[x] Launch failed: {err} (file={file} dir={dir})",
+    "launch.ucldr_missing": "[x] ucldr loader not found: {exe}",
+    "launch.ucldr_ok": "[launch] Game launched via ucldr (pid={pid})",
+    "launch.uac_fallback": "[launch] Elevation required (WinError 740), launched via UAC runas",
     "launch.diag_stdout": "[launch] diagnostic mode: stdout/stderr → {path}",
     "launch.main_pid": "[launch] main executable pid={pid}",
     "launch.no_game_token_warn": "[!] No game-level token, falling back to launcher level (the game backend will return 41002)",

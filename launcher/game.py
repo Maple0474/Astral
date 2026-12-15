@@ -65,6 +65,26 @@ def get_game_exe_path() -> str:
     return os.path.join(root, exe_rel) if root else exe_rel
 
 
+def get_ucldr_exe_rel() -> str:
+    return str(
+        config.get("launcher", "game", "ucldr_exe", default=r"bin\ucldr_ChaosZeroNightmare_GL_loader_x64.exe")
+        or r"bin\ucldr_ChaosZeroNightmare_GL_loader_x64.exe"
+    )
+
+
+def get_ucldr_exe_path() -> str:
+    root = get_install_root()
+    exe_rel = get_ucldr_exe_rel()
+    return os.path.join(root, exe_rel) if root else exe_rel
+
+
+def ucldr_exe_probe(root: str, exe_rel: str | None = None) -> tuple[bool, str]:
+    if not root:
+        return False, t("path.empty_root")
+    exe = os.path.join(root, exe_rel or get_ucldr_exe_rel())
+    return os.path.exists(exe), exe
+
+
 def normalize_install_root(raw):
     """Normalize user-entered install_root paths to the game root directory."""
     notes = []

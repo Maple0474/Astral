@@ -11,7 +11,7 @@ from ui.components.theme import C_BORDER, C_DIM, C_FG, C_PANEL, C_PANEL_2
 
 
 class ModCard:
-    """Card displaying a mod's metadata, enable switch, and optional parameter controls."""
+    """Card displaying a mod's metadata, author badge, enable switch, and optional parameters."""
 
     def __init__(
         self,
@@ -19,31 +19,43 @@ class ModCard:
         name: str,
         version: str = "",
         description: str = "",
+        author: str = "",
         enabled: bool = False,
         param_controls: list[ft.Control] | None = None,
         on_toggle: Callable[[str, bool], None] | None = None,
     ):
         self.mod_id = mod_id
+        self._author = author.strip()
         self._on_toggle = on_toggle
-        self._no_params_lbl = ft.Text(
-            t("mods.card_no_params"), size=11, color=C_DIM
+        self._author_lbl = (
+            ft.Text(t("mods.author_label", author=self._author), size=11, color=C_DIM)
+            if self._author
+            else None
         )
         self.switch = ft.Switch(
             value=enabled,
             scale=0.85,
             on_change=self._handle_toggle,
         )
+        title_items: list[ft.Control] = [
+            ft.Text(name, size=14, weight=ft.FontWeight.BOLD, color=C_FG),
+        ]
+        if version:
+            title_items.append(ft.Text(f"v{version}", size=11, color=C_DIM))
+        if self._author_lbl is not None:
+            title_items.append(
+                ft.Container(
+                    padding=ft.Padding.symmetric(horizontal=8, vertical=2),
+                    bgcolor=C_PANEL_2,
+                    border_radius=999,
+                    border=ft.Border.all(1, C_BORDER),
+                    content=self._author_lbl,
+                )
+            )
+        title_items.extend([ft.Container(expand=True), self.switch])
+
         title_row = ft.Row(
-            [
-                ft.Text(name, size=14, weight=ft.FontWeight.BOLD, color=C_FG),
-                ft.Text(
-                    f"v{version}" if version else "",
-                    size=11,
-                    color=C_DIM,
-                ),
-                ft.Container(expand=True),
-                self.switch,
-            ],
+            title_items,
             spacing=8,
             vertical_alignment=ft.CrossAxisAlignment.CENTER,
         )
@@ -59,8 +71,6 @@ class ModCard:
                     content=ft.Column(param_controls, spacing=6),
                 )
             )
-        else:
-            body.append(self._no_params_lbl)
 
         self.control = ft.Container(
             padding=ft.Padding.all(14),
@@ -75,4 +85,5 @@ class ModCard:
             self._on_toggle(self.mod_id, bool(e.control.value))
 
     def refresh_i18n(self) -> None:
-        self._no_params_lbl.value = t("mods.card_no_params")
+        if self._author_lbl is not None:
+            self._author_lbl.value = t("mods.author_label", author=self._author)

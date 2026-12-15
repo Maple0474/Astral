@@ -17,9 +17,10 @@
 """Single entrypoint for CZN Launcher Lite: initializes config/i18n and starts Flet UI."""
 from __future__ import annotations
 
+import os
 import sys
 
-from core import config, i18n, paths
+from core import config, i18n, paths, platform_utils
 
 
 def _configure_stdio() -> None:
@@ -46,6 +47,10 @@ def main(argv: list[str] | None = None) -> None:
 
         runner.cli_main(args)
         return
+
+    if os.name == "nt" and "--no-elevate" not in args and not platform_utils.is_admin():
+        if platform_utils.relaunch_as_admin([*args, "--no-elevate"]):
+            return
 
     import flet as ft
     from ui.app import start_page

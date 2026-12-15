@@ -14,6 +14,7 @@ from pathlib import Path
 
 import flet as ft
 
+import modloader
 from core import config, events, i18n, paths, platform_utils
 from core.i18n import lazy, t
 from launcher import auth as auth_mod
@@ -29,6 +30,8 @@ from ui.components.theme import (
     C_FG,
     C_PANEL,
     C_PANEL_2,
+    TAG_COLOR,
+    pick_tag,
     status_color_for_key,
 )
 from ui.views.home_view import HomeView
@@ -72,6 +75,7 @@ class App:
         self._status_spec: tuple[str, dict] = ("status.ready", {})
         self._i18n_texts: list[tuple[ft.Text, str]] = []
         self._active_tab = "home"
+        self._mods_check_busy = threading.Event()
         self._picker = ft.FilePicker()
 
         p = self.page
@@ -106,13 +110,9 @@ class App:
             dialog_theme=ft.DialogTheme(bgcolor=C_PANEL),
         )
 
-        _LOG_CHROME_W, _LOG_CHROME_H = 435, 236
-        _VIDEO_RATIO = 16 / 9
-        _default_h = 720
-        _default_w = int(_LOG_CHROME_W + (_default_h - _LOG_CHROME_H) * _VIDEO_RATIO) + 2
-        p.window.width = _default_w
-        p.window.height = _default_h
-        p.window.min_width = 900
+        p.window.width = 1120
+        p.window.height = 680
+        p.window.min_width = 920
         p.window.min_height = 600
         p.window.prevent_close = True
         icon_path = paths.icon_file()
@@ -162,6 +162,7 @@ class App:
         for tab_id, key, icon in (
             ("home", "nav.home", ft.Icons.HOME_OUTLINED),
             ("mods", "nav.mods", ft.Icons.EXTENSION_OUTLINED),
+            ("logs", "nav.logs", ft.Icons.TERMINAL),
             ("settings", "nav.settings", ft.Icons.SETTINGS_OUTLINED),
         ):
             btn = ft.TextButton(
@@ -186,15 +187,15 @@ class App:
                 [
                     ft.Column(
                         [
-                            ft.Text(
-                                "CZN Launcher Lite",
-                                size=22,
+                            self._reg_text(
+                                "app.brand_name",
+                                size=20,
                                 weight=ft.FontWeight.BOLD,
                                 color=C_FG,
                                 no_wrap=True,
                             ),
                             self._reg_text(
-                                "app.subtitle", size=12, color=C_DIM, no_wrap=True
+                                "app.subtitle", size=11.5, color=C_DIM, no_wrap=True
                             ),
                         ],
                         spacing=0,
@@ -243,9 +244,9 @@ class App:
             reg_text=self._reg_text,
             on_export_click=self._export_log,
             log_msg=self.log_msg,
+            on_latest_line=self._update_latest_log,
         )
         self.home_view = HomeView(
-            log_drawer=self.log_drawer,
             reg_text=self._reg_text,
             log_msg=self.log_msg,
             on_launch_click=self._on_launch_click,
@@ -254,10 +255,16 @@ class App:
             on_collect_click=lambda e: self._run_task(self._task_collect),
             on_reset_click=self._confirm_reset,
             on_qrlogin_click=lambda e: self._run_task(self._task_qrlogin),
+            on_googlelogin_click=lambda e: self._run_task(self._task_google_login),
             on_pwdlogin_click=lambda e: self._run_task(self._task_pwdlogin),
             on_choose_path_click=self.choose_game_path,
         )
-        self.mods_view = ModsView(reg_text=self._reg_text, log_msg=self.log_msg)
+        self.mods_view = ModsView(
+            reg_text=self._reg_text,
+            log_msg=self.log_msg,
+            on_request_refresh=self._refresh_mods_status_async,
+            on_config_changed=lambda: self.home_view.refresh_launch_badge(),
+        )
         self.settings_view = SettingsView(
             reg_text=self._reg_text,
             log_msg=self.log_msg,
@@ -267,6 +274,7 @@ class App:
             on_switch_language=self._switch_language,
             on_toggle_tray=self._toggle_tray_from_settings,
             on_toggle_tray_confirm=self._toggle_tray_confirm,
+            on_exe_restored=lambda: self._refresh_mods_status_async(force=True),
         )
 
         self._tab_containers = {
@@ -277,6 +285,11 @@ class App:
             ),
             "mods": ft.Container(
                 content=self.mods_view.control,
+                expand=True,
+                visible=False,
+            ),
+            "logs": ft.Container(
+                content=self.log_drawer.control,
                 expand=True,
                 visible=False,
             ),
@@ -298,21 +311,44 @@ class App:
         )
         self.status_text = ft.Text(
             t("status.ready"),
-            size=12.5,
+            size=12,
             color=C_FG,
-            expand=True,
             max_lines=1,
             overflow=ft.TextOverflow.ELLIPSIS,
         )
+        self._latest_log_text = ft.Text(
+            t("home.latest_log_empty"),
+            size=11.5,
+            font_family="Consolas",
+            color=C_DIM,
+            max_lines=1,
+            overflow=ft.TextOverflow.ELLIPSIS,
+            expand=True,
+        )
         status_bar = ft.Container(
-            margin=ft.Margin.only(left=16, right=16, bottom=12),
-            padding=ft.Padding.only(left=12, right=12),
-            height=42,
+            margin=ft.Margin.only(left=16, right=16, bottom=12, top=8),
+            padding=ft.Padding.only(left=12, right=8),
+            height=38,
             bgcolor=C_PANEL,
-            border_radius=8,
+            border_radius=10,
             border=ft.Border.all(1, C_BORDER),
             content=ft.Row(
-                [self.status_dot, self.status_text],
+                [
+                    self.status_dot,
+                    self.status_text,
+                    ft.Container(width=1, height=16, bgcolor=C_BORDER),
+                    ft.Icon(ft.Icons.TERMINAL, size=14, color=C_DIM),
+                    self._latest_log_text,
+                    ft.TextButton(
+                        content=self._reg_text("home.open_logs", size=11.5, color="#8ab4ff", no_wrap=True),
+                        height=26,
+                        on_click=lambda e: self._switch_tab("logs"),
+                        style=ft.ButtonStyle(
+                            padding=ft.Padding.symmetric(horizontal=8, vertical=0),
+                            shape=ft.RoundedRectangleBorder(radius=6),
+                        ),
+                    ),
+                ],
                 spacing=8,
                 vertical_alignment=ft.CrossAxisAlignment.CENTER,
             ),
@@ -335,8 +371,12 @@ class App:
             btn.style.color = C_FG if tid == tab_id else C_DIM
             btn.style.bgcolor = C_PANEL_2 if tid == tab_id else None
             btn.update()
+        if tab_id != "home":
+            self.page.run_task(self.home_view.stop_launch_video)
         if tab_id == "mods":
-            self.mods_view.refresh_patch_status()
+            self._refresh_mods_status_async(force=False)
+        elif tab_id == "home":
+            self.home_view.refresh_launch_badge()
 
     def _switch_language(self, e=None) -> None:
         new = "zh" if i18n.is_en() else "en"
@@ -383,6 +423,7 @@ class App:
                 path_dirty = False
                 qr_dirty = False
                 account_dirty = False
+                mods_detail = None
                 try:
                     while True:
                         kind, payload = self.q.get_nowait()
@@ -398,6 +439,8 @@ class App:
                             qr_dirty = True
                         elif kind == "account":
                             account_dirty = True
+                        elif kind == "mods_detail":
+                            mods_detail = payload
                 except queue.Empty:
                     pass
 
@@ -413,6 +456,8 @@ class App:
                     self.home_view.refresh_qr()
                 if account_dirty:
                     self.home_view.refresh_account()
+                if mods_detail is not None:
+                    self.mods_view.apply_patch_detail(mods_detail)
 
                 in_game = bool(
                     self.srv is not None and self.srv.handshake_done.is_set()
@@ -451,6 +496,15 @@ class App:
     def set_status(self, key: str, /, **kwargs) -> None:
         self.q.put(("status", (key, kwargs)))
 
+    def _update_latest_log(self, line: str) -> None:
+        text = str(line or "").strip()
+        if not text:
+            return
+        self._latest_log_text.value = text
+        self._latest_log_text.color = TAG_COLOR.get(pick_tag(text), C_FG)
+        if self._latest_log_text.page:
+            self._latest_log_text.update()
+
     def _apply_status(self, spec: tuple[str, dict]) -> None:
         key, kwargs = spec
         self._status_spec = (key, kwargs)
@@ -462,7 +516,7 @@ class App:
         if self._tray is not None and config.get_bool(
             "ui", "tray_tooltip_running", default=True
         ):
-            self._tray.set_tip("CZN Launcher Lite —— %s" % text)
+            self._tray.set_tip("%s — %s" % (t("app.brand_name"), text))
 
     def _on_page_error(self, e) -> None:
         self.log_msg("gui.log.ui_error", err=getattr(e, "data", e))
@@ -507,6 +561,28 @@ class App:
         text = "%s\n%s" % (root, mark) if mark else root
         self.home_view.refresh_path_display(text, ok=ok, do_update=do_update)
         self.settings_view.refresh_path_display(text, ok=ok, do_update=do_update)
+        self.mods_view.refresh_plan_only(do_update=do_update)
+        if do_update and self._active_tab == "mods":
+            self._refresh_mods_status_async(force=False)
+
+    def _refresh_mods_status_async(self, force: bool = False) -> None:
+        if self._mods_check_busy.is_set():
+            return
+        self._mods_check_busy.set()
+        if force:
+            modloader.invalidate_status_cache()
+        self.mods_view.set_checking(do_update=True)
+
+        def _work():
+            try:
+                detail = modloader.get_patch_detail(
+                    game.get_install_root(), game.get_game_exe_path()
+                )
+                self.q.put(("mods_detail", detail))
+            finally:
+                self._mods_check_busy.clear()
+
+        self.page.run_thread(_work)
 
     def _open_github(self, e=None) -> None:
         url = (config.get("ui", "github_url", default="") or "").strip()
@@ -641,6 +717,26 @@ class App:
             nickname=auth.nickname,
         )
         self.set_status("status.logged_in_qr")
+
+    def _task_google_login(self) -> None:
+        events.set_stage("stage.google_login")
+        self.log_msg("gui.log.google_intro")
+        self.set_status("status.waiting_google")
+        auth = auth_mod.StoveAuth()
+        res = auth.signin_google(cancel_event=self._cancel, log_cb=self.log_line)
+        if self._cancel.is_set() or res is None:
+            self.log_msg("gui.log.google_cancelled")
+            self.set_status("status.cancelled")
+            return
+        auth.save()
+        self.q.put(("account", None))
+        self.log_msg(
+            "gui.log.google_ok",
+            member_no=auth.member_no,
+            guid=auth.guid,
+            nickname=auth.nickname,
+        )
+        self.set_status("status.logged_in_google")
 
     def _credentials_sync(self):
         return self.page.run_task(dialogs.ui_credentials, self.page, self.log_msg).result()
@@ -803,6 +899,7 @@ class App:
             self.log_msg("gui.log.game_launched")
             self.log_msg("gui.log.launch_criterion")
             self.set_status("status.game_running_pipe")
+            self.q.put(("path", None))
         else:
             self.log_msg("gui.log.launch_failed")
             self.set_status("status.launch_failed")
@@ -911,7 +1008,7 @@ class App:
         self.page.run_thread(work)
 
     async def _on_launch_click(self, e=None) -> None:
-        self.page.run_task(self.log_drawer.play_launch_video)
+        self.page.run_task(self.home_view.play_launch_video)
         self._run_task(self._task_launch)
 
     def _on_page_resize(self, e) -> None:
@@ -981,11 +1078,11 @@ class App:
             self._tray_intents = queue.Queue()
             self._tray = TrayIcon(
                 self._tray_intents,
-                tooltip="CZN Launcher Lite",
+                tooltip=t("app.brand_name"),
                 icon_path=paths.icon_file(),
             )
             ok = self._tray.start(
-                info=t("dlg.tray.balloon_enabled"), title="CZN Launcher Lite"
+                info=t("dlg.tray.balloon_enabled"), title=t("app.brand_name")
             )
         except Exception as e:
             self._tray = None
@@ -1083,7 +1180,7 @@ class App:
                 return
         self.page.window.visible = False
         self.page.update()
-        self._tray.set_tip("CZN Launcher Lite —— %s" % self.status_text.value)
+        self._tray.set_tip("%s — %s" % (t("app.brand_name"), self.status_text.value))
         self.log_msg("gui.log.hidden_to_tray")
 
     async def _really_close(self) -> None:

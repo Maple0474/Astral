@@ -22,7 +22,7 @@ env:
   FLET_VER: "1.0.3"
   # sha256 of flet-windows.zip v1.0.3 (same value as in build_flet.bat)
   FLET_ZIP_SHA256: "b92a6905b948b9a565e2163d8a3c878cd0499a7997bc0ef37b7c4cac9eae6bff"
-  APP_NAME: czn-lite-flet
+  APP_NAME: Astral
 
 jobs:
   build:
@@ -61,12 +61,12 @@ jobs:
 
       - name: Build with PyInstaller
         run: |
-          python -m PyInstaller --noconfirm --clean --windowed --name $env:APP_NAME `
+          python -m PyInstaller --noconfirm --clean --windowed --uac-admin --name $env:APP_NAME `
             --icon assets\icon.ico `
             --collect-all flet --collect-all flet_desktop --collect-all flet_video `
             --collect-all curl_cffi --exclude-module numpy --exclude-module customtkinter `
             --add-data "vendor\flet-windows.zip;flet_desktop/app" `
-            --add-data "mods;mods" `
+            --add-data "modloader\runtime.js;modloader" `
             main.py
           if ($LASTEXITCODE -ne 0) { throw "PyInstaller failed" }
 
@@ -74,6 +74,9 @@ jobs:
         run: |
           $dist = "dist/$env:APP_NAME"
           Copy-Item config.json $dist/
+          if (Test-Path mods) {
+            Copy-Item -Recurse -Force mods "$dist/mods"
+          }
           New-Item -ItemType Directory -Force "$dist/assets/videos" | Out-Null
           Copy-Item assets/videos/*.mp4 "$dist/assets/videos/"
           Copy-Item assets/icon.ico "$dist/assets/"

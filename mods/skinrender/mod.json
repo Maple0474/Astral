@@ -1,0 +1,18 @@
+{
+  "id": "skinrender",
+  "name": "SkinRender 皮肤渲染 & 异画卡面",
+  "author": "夜瞳 / 如果那时",
+  "version": "1.0.0",
+  "description": "本地资源路径整族重定向与官方行覆盖通道（角色立绘/小人皮肤/SR动态卡面），不改资源包与账号数据。",
+  "order": 50,
+  "entry": "payload.js",
+  "default_enabled": false,
+  "templates": {
+    "@V@": "v1",
+    "__SKIN_TABLE__": {
+      "file": "table.json",
+      "format": "json_minify"
+    }
+  },
+  "options": []
+}

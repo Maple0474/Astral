@@ -63,6 +63,37 @@ def is_wine() -> bool:
         return False
 
 
+def is_admin() -> bool:
+    """Return True if the current process holds Windows Administrator privileges."""
+    if os.name != "nt":
+        return True
+    try:
+        return bool(ctypes.windll.shell32.IsUserAnAdmin())
+    except Exception:
+        return False
+
+
+def relaunch_as_admin(args: list[str] | None = None) -> bool:
+    """Relaunch the current executable/script via Windows UAC (`runas`)."""
+    if os.name != "nt":
+        return False
+    extra = list(args or [])
+    if getattr(sys, "frozen", False):
+        exe = sys.executable
+        params = subprocess.list2cmdline(extra)
+        cwd = os.path.dirname(os.path.abspath(exe))
+    else:
+        exe = sys.executable
+        script = os.path.abspath(sys.argv[0])
+        params = subprocess.list2cmdline([script, *extra])
+        cwd = os.path.dirname(script)
+    try:
+        rc = ctypes.windll.shell32.ShellExecuteW(None, "runas", exe, params, cwd, 1)
+        return int(rc) > 32
+    except Exception:
+        return False
+
+
 def _font_rank(name: str):
     n = name.lower()
     if not n.endswith(_FONT_EXTS):
@@ -354,8 +385,8 @@ def desktop_entry(wm_class: str, icon: Path) -> str:
     return (
         "[Desktop Entry]\n"
         "Type=Application\n"
-        "Name=CZN Launcher Lite\n"
-        "Comment=Window icon for CZN Launcher Lite (created by linux_desktop_icon.py)\n"
+        "Name=Astral\n"
+        "Comment=Window icon for Astral (created by linux_desktop_icon.py)\n"
         f"Icon={icon}\n"
         "Exec=lutris\n"
         f"StartupWMClass={wm_class}\n"

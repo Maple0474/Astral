@@ -42,6 +42,8 @@ class TestI18nCatalogs(unittest.TestCase):
             self.assertIn("found", str(msg))
             self.assertEqual(i18n.t("btn.launch"), "Launch game")
             self.assertEqual(i18n.t_for("zh", "btn.launch"), "启动游戏")
+            self.assertEqual(i18n.t_for("en", "app.window_title"), "Astral")
+            self.assertEqual(i18n.t_for("zh", "app.window_title"), "织梦 · Astral")
         finally:
             i18n.set_language(orig)
 
