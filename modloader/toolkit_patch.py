@@ -75,8 +75,6 @@ def is_exe_vanilla(exe_bytes: bytes, payload_off: int | None = None, payload_sz:
         with zipfile.ZipFile(io.BytesIO(zbytes), "r") as zf:
             if "pre/dummy_padding.bin" in zf.namelist():
                 return False
-            if zf.testzip() is not None:
-                return False
             init_jbin = zf.read("pre/bin/x86_64/init.jbin")
     except (zipfile.BadZipFile, KeyError):
         return False

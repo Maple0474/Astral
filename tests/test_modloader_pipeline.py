@@ -204,10 +204,11 @@ class TestModloaderPipeline(unittest.TestCase):
             test_store.load()
             config._DEFAULT_STORE = test_store
             try:
+                pe_pipeline.invalidate_status_cache()
                 with mock.patch.object(paths, "backups_dir", return_value=backups), \
                      mock.patch.object(paths, "mods_dir", return_value=mods_dir), \
-                     mock.patch.object(pe_pipeline.toolkit_patch, "detect_js_hook", return_value="modloader.js"), \
-                     mock.patch.object(pe_pipeline.safecut_patch, "is_safecut_applied", return_value=True):
+                     mock.patch.object(pe_pipeline.toolkit_patch, "detect_js_hook", return_value="modloader.js") as m_hook, \
+                     mock.patch.object(pe_pipeline.safecut_patch, "is_safecut_applied", return_value=True) as m_sc:
                     detail = modloader.get_patch_detail(str(game_root), str(exe_path))
                     self.assertEqual(detail["status"], "modloader+safecut")
                     self.assertEqual(detail["js_hook"], "modloader.js")
@@ -218,7 +219,21 @@ class TestModloaderPipeline(unittest.TestCase):
                     self.assertEqual(detail["loader_script_size"], 5)
                     self.assertEqual(detail["next_launch_plan"], "modloader+safecut")
                     self.assertEqual(detail["enabled_mod_count"], 1)
+                    self.assertEqual(m_hook.call_count, 1)
+                    self.assertEqual(m_sc.call_count, 1)
+
+                    # Second call hits _STATUS_CACHE (zero re-detection)
+                    detail2 = modloader.get_patch_detail(str(game_root), str(exe_path))
+                    self.assertEqual(detail2["status"], "modloader+safecut")
+                    self.assertEqual(m_hook.call_count, 1)
+                    self.assertEqual(m_sc.call_count, 1)
+
+                    # Modifying the exe invalidates cache key via stat size/mtime
+                    exe_path.write_bytes(cur_bytes + b"EXTRA")
+                    detail3 = modloader.get_patch_detail(str(game_root), str(exe_path))
+                    self.assertEqual(m_hook.call_count, 2)
             finally:
+                pe_pipeline.invalidate_status_cache()
                 config._DEFAULT_STORE = orig_store
 
 

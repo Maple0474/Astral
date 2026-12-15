@@ -129,7 +129,10 @@ class TestModloaderComposer(unittest.TestCase):
         self.assertLess(ids_found.index("speedmod"), ids_found.index("skinrender"))
 
         speedmod_manifest = next(m for m in manifests if m.id == "speedmod")
+        skinrender_manifest = next(m for m in manifests if m.id == "skinrender")
         self.assertEqual(speedmod_manifest.options, ())
+        self.assertEqual(speedmod_manifest.author, "9S")
+        self.assertEqual(skinrender_manifest.author, "夜瞳 / 如果那时")
 
         states = {
             "speedmod": {"enabled": True},

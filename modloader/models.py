@@ -33,6 +33,7 @@ class ModManifest:
     order: int
     entry: str
     root_dir: Path
+    author: str = ""
     requires: tuple[str, ...] = ()
     templates: dict[str, Any] = field(default_factory=dict)
     options: tuple[ModOption, ...] = ()
@@ -121,6 +122,7 @@ def load_manifest(mod_dir: Path) -> ModManifest:
         order=order,
         entry=entry,
         root_dir=mod_dir,
+        author=str(raw.get("author") or "").strip(),
         requires=requires,
         templates=dict(templates),
         options=options,

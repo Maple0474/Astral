@@ -17,6 +17,24 @@ class PEPipelineError(RuntimeError):
     """Raised when the game executable cannot be verified, backed up, or patched."""
 
 
+_STATUS_CACHE: dict[tuple, dict] = {}
+
+
+def invalidate_status_cache() -> None:
+    """Clear cached executable status inspections."""
+    _STATUS_CACHE.clear()
+
+
+def _stat_sig(path: Path | None) -> tuple[str, int, int] | None:
+    if path is None:
+        return None
+    try:
+        st = path.stat()
+    except OSError:
+        return None
+    return (str(path), st.st_size, st.st_mtime_ns)
+
+
 def _sha256(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
@@ -172,49 +190,61 @@ def detect_status(install_root: str, game_exe_path: str | None = None) -> dict:
     if not install_root and not game_exe_path:
         return empty
     exe_path = Path(game_exe_path) if game_exe_path else (Path(install_root) / "bin" / "ssr-stove-shield.exe")
-    if not exe_path.is_file():
+    exe_sig = _stat_sig(exe_path)
+    if exe_sig is None:
         return empty
+
+    orig_file, _ = _backup_paths(exe_path.name)
+    bin_orig = exe_path.parent / f"{exe_path.name}.orig"
+    orig_src = orig_file if orig_file.is_file() else (bin_orig if bin_orig.is_file() else None)
+    orig_sig = _stat_sig(orig_src)
+    loader_script = exe_path.parent / "modloader.js"
+    loader_sig = _stat_sig(loader_script)
+    cache_key = (exe_sig, orig_sig, loader_sig)
+    cached = _STATUS_CACHE.get(cache_key)
+    if cached is not None:
+        return dict(cached)
 
     cur_bytes = exe_path.read_bytes()
     cur_sha = _sha256(cur_bytes)
-    orig_file, _ = _backup_paths(exe_path.name)
-    bin_orig = exe_path.parent / f"{exe_path.name}.orig"
-    orig_bytes = None
-    orig_sha = ""
-    if orig_file.is_file():
-        orig_bytes = orig_file.read_bytes()
-        orig_sha = _sha256(orig_bytes)
-    elif bin_orig.is_file():
-        orig_bytes = bin_orig.read_bytes()
-        orig_sha = _sha256(orig_bytes)
+    orig_bytes = orig_src.read_bytes() if orig_src is not None else None
+    orig_sha = _sha256(orig_bytes) if orig_bytes is not None else ""
 
-    js_hook = toolkit_patch.detect_js_hook(cur_bytes)
-    has_tk = js_hook == "modloader.js"
-    has_legacy = js_hook == "speedmod.js"
-    has_sc = safecut_patch.is_safecut_applied(cur_bytes, orig_bytes)
-    if has_tk and has_sc:
-        status = "modloader+safecut"
-    elif has_legacy and has_sc:
-        status = "legacy_toolkit+safecut"
-    elif has_tk:
-        status = "modloader"
-    elif has_legacy:
-        status = "legacy_toolkit"
-    elif has_sc:
-        status = "safecut"
-    elif _is_clean_vanilla(cur_bytes):
+    if orig_bytes is not None and cur_bytes == orig_bytes:
+        js_hook = "none"
+        has_tk = False
+        has_legacy = False
+        has_sc = False
         status = "vanilla"
+        rsrc_mod, text_mod, diff_bytes = False, False, 0
     else:
-        status = "unknown"
+        js_hook = toolkit_patch.detect_js_hook(cur_bytes)
+        has_tk = js_hook == "modloader.js"
+        has_legacy = js_hook == "speedmod.js"
+        has_sc = safecut_patch.is_safecut_applied(cur_bytes, orig_bytes)
+        if has_tk and has_sc:
+            status = "modloader+safecut"
+        elif has_legacy and has_sc:
+            status = "legacy_toolkit+safecut"
+        elif has_tk:
+            status = "modloader"
+        elif has_legacy:
+            status = "legacy_toolkit"
+        elif has_sc:
+            status = "safecut"
+        elif _is_clean_vanilla(cur_bytes):
+            status = "vanilla"
+        else:
+            status = "unknown"
 
-    rsrc_mod, text_mod, diff_bytes = _section_diff_summary(
-        cur_bytes, orig_bytes, has_tk or has_legacy, has_sc
-    )
-    loader_script = exe_path.parent / "modloader.js"
-    loader_exists = loader_script.is_file()
-    loader_size = loader_script.stat().st_size if loader_exists else 0
+        rsrc_mod, text_mod, diff_bytes = _section_diff_summary(
+            cur_bytes, orig_bytes, has_tk or has_legacy, has_sc
+        )
 
-    return {
+    loader_exists = loader_sig is not None
+    loader_size = loader_sig[1] if loader_sig is not None else 0
+
+    result = {
         "status": status,
         "exe_exists": True,
         "exe_name": exe_path.name,
@@ -232,6 +262,8 @@ def detect_status(install_root: str, game_exe_path: str | None = None) -> dict:
         "loader_script_exists": loader_exists,
         "loader_script_size": loader_size,
     }
+    _STATUS_CACHE[cache_key] = dict(result)
+    return result
 
 
 def ensure_exe_state(
@@ -282,6 +314,7 @@ def ensure_exe_state(
         tmp_exe = exe_path.with_suffix(".exe.patching")
         tmp_exe.write_bytes(target_bytes)
         os.replace(tmp_exe, exe_path)
+        invalidate_status_cache()
         if log:
             log(f"[modloader] deployed exe variant: {variant}")
     elif log:
@@ -313,6 +346,7 @@ def restore_vanilla(
             sm = exe_path.parent / script_name
             if sm.is_file():
                 sm.unlink()
+    invalidate_status_cache()
     if log:
         log(f"[modloader] restored clean vanilla {exe_path.name}")
     return True
