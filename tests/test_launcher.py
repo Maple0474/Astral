@@ -162,6 +162,35 @@ class TestLauncherAuthAndRunner(unittest.TestCase):
             self.assertFalse(ok)
             m_launch.assert_not_called()
 
+    def test_launch_with_ucldr_toggle(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            game_root = Path(tmp) / "CZN"
+            bin_dir = game_root / "bin"
+            bin_dir.mkdir(parents=True)
+            exe = bin_dir / "ssr-stove-shield.exe"
+            exe.write_bytes(b"MZ")
+            ucldr = bin_dir / "ucldr_ChaosZeroNightmare_GL_loader_x64.exe"
+            ucldr.write_bytes(b"MZ")
+
+            with mock.patch.object(game, "get_install_root", return_value=str(game_root)), \
+                 mock.patch.object(game, "get_game_exe_path", return_value=str(exe)), \
+                 mock.patch.object(modloader, "pre_launch", return_value=True) as m_pre, \
+                 mock.patch("launcher.runner.subprocess.Popen") as m_popen:
+                m_popen.return_value = types.SimpleNamespace(pid=4321)
+                ok = runner.launch_with_pipeline({"TEST_VAR": "1"}, use_ucldr=True)
+                self.assertTrue(ok)
+                self.assertEqual(m_pre.call_args.kwargs.get("use_ucldr"), True)
+                m_popen.assert_called_once()
+                cmd = m_popen.call_args.args[0]
+                self.assertEqual(cmd, [str(ucldr), r"bin\ssr-stove-shield.exe"])
+                self.assertEqual(m_popen.call_args.kwargs.get("cwd"), str(game_root))
+
+            ucldr.unlink()
+            with mock.patch.object(game, "get_install_root", return_value=str(game_root)), \
+                 mock.patch.object(game, "get_game_exe_path", return_value=str(exe)), \
+                 mock.patch.object(modloader, "pre_launch", return_value=True):
+                self.assertFalse(runner.launch_with_pipeline({}, use_ucldr=True))
+
 
 if __name__ == "__main__":
     unittest.main()

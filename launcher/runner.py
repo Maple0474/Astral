@@ -19,7 +19,7 @@ from Crypto.Cipher import AES, PKCS1_v1_5
 from Crypto.PublicKey import RSA
 
 import modloader
-from core import events, i18n, paths
+from core import config, events, i18n, paths
 from core.i18n import lazy, t
 from launcher import auth as auth_mod
 from launcher import game
@@ -366,13 +366,22 @@ class _SHELLEXECUTEINFOW(ctypes.Structure):
     ]
 
 
-def run_pre_launch(log: Callable[[str], None] | None = None) -> bool:
+def get_use_ucldr() -> bool:
+    return config.get_bool("modloader", "use_ucldr", default=False)
+
+
+def run_pre_launch(
+    log: Callable[[str], None] | None = None,
+    use_ucldr: bool | None = None,
+) -> bool:
     """Invoke modloader pre-launch hook before starting the game."""
+    resolved_ucldr = get_use_ucldr() if use_ucldr is None else bool(use_ucldr)
     return bool(
         modloader.pre_launch(
             game.get_install_root(),
             game.get_game_exe_path(),
             log=log,
+            use_ucldr=resolved_ucldr,
         )
     )
 
@@ -381,18 +390,25 @@ def launch_with_pipeline(
     env: dict,
     wait_seconds: int = 12,
     log: Callable[[str], None] | None = None,
+    use_ucldr: bool | None = None,
 ) -> bool:
     """Run modloader pre_launch hook then start the game executable."""
-    if not run_pre_launch(log=log):
+    resolved_ucldr = get_use_ucldr() if use_ucldr is None else bool(use_ucldr)
+    if not run_pre_launch(log=log, use_ucldr=resolved_ucldr):
         return False
-    return launch_game(env, wait_seconds=wait_seconds)
+    return launch_game(env, wait_seconds=wait_seconds, use_ucldr=resolved_ucldr)
 
 
-def launch_game(env: dict, wait_seconds: int = 12) -> bool:
-    """Launch the game main executable directly (without ucldr loader)."""
+def launch_game(
+    env: dict,
+    wait_seconds: int = 12,
+    use_ucldr: bool | None = None,
+) -> bool:
+    """Launch the game (either via ucldr loader or directly)."""
     install_root = game.get_install_root()
     game_exe_path = game.get_game_exe_path()
     game_exe_rel = game.get_game_exe_rel()
+    resolved_ucldr = get_use_ucldr() if use_ucldr is None else bool(use_ucldr)
 
     ok, detail = game.game_exe_probe(install_root)
     if not ok:
@@ -405,6 +421,33 @@ def launch_game(env: dict, wait_seconds: int = 12) -> bool:
         else:
             print(t("launch.set_root_hint"))
         return False
+
+    if resolved_ucldr:
+        ucldr_ok, ucldr_path = game.ucldr_exe_probe(install_root)
+        if not ucldr_ok:
+            print(t("launch.ucldr_missing", exe=ucldr_path))
+            return False
+        for key, value in env.items():
+            if value is not None:
+                os.environ[key] = str(value)
+        flags = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0) | getattr(subprocess, "DETACHED_PROCESS", 0)
+        breakaway = 0x01000000
+        try:
+            proc = subprocess.Popen(
+                [ucldr_path, game_exe_rel],
+                cwd=install_root or None,
+                creationflags=flags | breakaway,
+                close_fds=True,
+            )
+        except OSError:
+            proc = subprocess.Popen(
+                [ucldr_path, game_exe_rel],
+                cwd=install_root or None,
+                creationflags=flags,
+                close_fds=True,
+            )
+        print(t("launch.ucldr_ok", pid=proc.pid))
+        return True
 
     for key, value in env.items():
         if value is not None:

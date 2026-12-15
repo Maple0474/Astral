@@ -450,6 +450,8 @@ MESSAGES: dict[str, str] = {
     "launch.already_running": "[+] 检测到 {exe} 已在运行，视为已拉起",
     "launch.createproc_ok": "[launch] 游戏进程已创建（CreateProcessW，pid={pid}）",
     "launch.failed_detail": "[x] 拉起失败：{err}（file={file} dir={dir}）",
+    "launch.ucldr_missing": "[x] 找不到 ucldr 引导器：{exe}",
+    "launch.ucldr_ok": "[launch] 已通过 ucldr 拉起游戏（pid={pid}）",
     "launch.diag_stdout": "[launch] 诊断模式：stdout/stderr → {path}",
     "launch.main_pid": "[launch] 主程序 pid={pid}",
     "launch.no_game_token_warn": "[!] 缺少游戏级令牌，回退启动器级（游戏后端将报 41002）",
