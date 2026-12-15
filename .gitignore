@@ -21,6 +21,7 @@ dist/
 dist_new/
 
 # PyInstaller spec 可由 build_flet.bat 重新生成
+Astral.spec
 czn-lite-gui.spec
 czn-lite-flet.spec
 

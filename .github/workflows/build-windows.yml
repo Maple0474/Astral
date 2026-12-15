@@ -22,7 +22,7 @@ env:
   FLET_VER: "1.0.3"
   # sha256 of flet-windows.zip v1.0.3 (same value as in build_flet.bat)
   FLET_ZIP_SHA256: "b92a6905b948b9a565e2163d8a3c878cd0499a7997bc0ef37b7c4cac9eae6bff"
-  APP_NAME: czn-lite-flet
+  APP_NAME: Astral
 
 jobs:
   build:
