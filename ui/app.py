@@ -267,6 +267,7 @@ class App:
             on_switch_language=self._switch_language,
             on_toggle_tray=self._toggle_tray_from_settings,
             on_toggle_tray_confirm=self._toggle_tray_confirm,
+            on_exe_restored=lambda: self.mods_view.refresh_patch_status(),
         )
 
         self._tab_containers = {
@@ -507,6 +508,7 @@ class App:
         text = "%s\n%s" % (root, mark) if mark else root
         self.home_view.refresh_path_display(text, ok=ok, do_update=do_update)
         self.settings_view.refresh_path_display(text, ok=ok, do_update=do_update)
+        self.mods_view.refresh_patch_status(do_update=do_update)
 
     def _open_github(self, e=None) -> None:
         url = (config.get("ui", "github_url", default="") or "").strip()
@@ -803,6 +805,7 @@ class App:
             self.log_msg("gui.log.game_launched")
             self.log_msg("gui.log.launch_criterion")
             self.set_status("status.game_running_pipe")
+            self.q.put(("path", None))
         else:
             self.log_msg("gui.log.launch_failed")
             self.set_status("status.launch_failed")

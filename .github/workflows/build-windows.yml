@@ -66,7 +66,7 @@ jobs:
             --collect-all flet --collect-all flet_desktop --collect-all flet_video `
             --collect-all curl_cffi --exclude-module numpy --exclude-module customtkinter `
             --add-data "vendor\flet-windows.zip;flet_desktop/app" `
-            --add-data "mods;mods" `
+            --add-data "modloader\runtime.js;modloader" `
             main.py
           if ($LASTEXITCODE -ne 0) { throw "PyInstaller failed" }
 
@@ -74,6 +74,9 @@ jobs:
         run: |
           $dist = "dist/$env:APP_NAME"
           Copy-Item config.json $dist/
+          if (Test-Path mods) {
+            Copy-Item -Recurse -Force mods "$dist/mods"
+          }
           New-Item -ItemType Directory -Force "$dist/assets/videos" | Out-Null
           Copy-Item assets/videos/*.mp4 "$dist/assets/videos/"
           Copy-Item assets/icon.ico "$dist/assets/"

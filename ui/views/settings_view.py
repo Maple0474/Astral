@@ -9,6 +9,7 @@ import flet as ft
 import modloader
 from core import config, i18n
 from core.i18n import t
+from launcher import game
 from ui.components.theme import C_BORDER, C_DIM, C_FG, C_PANEL, C_PANEL_2
 
 
@@ -25,8 +26,10 @@ class SettingsView:
         on_switch_language: Callable,
         on_toggle_tray: Callable,
         on_toggle_tray_confirm: Callable,
+        on_exe_restored: Callable[[], None] | None = None,
     ):
         self._log_msg = log_msg
+        self._on_exe_restored = on_exe_restored
         self._busy_controls: list[ft.Control] = []
 
         self.path_value_text = ft.Text(
@@ -258,4 +261,19 @@ class SettingsView:
         self._lang_btn_lbl.value = "中文" if i18n.is_en() else "English"
 
     def _on_restore_exe(self, e=None) -> None:
-        self._log_msg("settings.restore_exe_unavailable")
+        if not modloader.is_available():
+            self._log_msg("settings.restore_exe_unavailable")
+            return
+        try:
+            ok = modloader.restore_vanilla(
+                game.get_install_root(),
+                game.get_game_exe_path(),
+            )
+            if ok:
+                self._log_msg("settings.restore_exe_ok")
+                if self._on_exe_restored is not None:
+                    self._on_exe_restored()
+            else:
+                self._log_msg("settings.restore_exe_no_backup")
+        except Exception as exc:
+            self._log_msg("settings.restore_exe_err", err=exc)
