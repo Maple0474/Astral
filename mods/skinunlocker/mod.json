@@ -1,0 +1,31 @@
+{
+  "id": "skinunlocker",
+  "name": "SkinUnlocker 本地皮肤解锁 (实验性)",
+  "author": "Astral",
+  "version": "0.1.0-alpha",
+  "description": "实验性方案二独立测试模组：自动读取皮肤表、探测并拦截原生换装网络请求（Fail-Closed 防漏包），将穿戴配置仅保存至本地 skin_unlocker_config.json。首次使用请保持开启「探针模式」进游戏抓取符号与换装协议；测试时建议关闭 SkinRender。",
+  "order": 60,
+  "entry": "skinunlocker.js",
+  "default_enabled": false,
+  "templates": {},
+  "options": [
+    {
+      "key": "probe_mode",
+      "type": "bool",
+      "default": true,
+      "label": "探针模式（只读抓符号/表结构/换装协议，不改拥有权不拦包）"
+    },
+    {
+      "key": "active_unlock",
+      "type": "bool",
+      "default": false,
+      "label": "启用本地解锁与拦截（需关闭探针模式；未挂上发送拦截时自动熔断）"
+    },
+    {
+      "key": "log_all_netquery",
+      "type": "bool",
+      "default": true,
+      "label": "记录角色/皮肤相关 NetQuery 协议（自动脱敏）"
+    }
+  ]
+}
