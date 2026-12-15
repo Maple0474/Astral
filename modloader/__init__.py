@@ -20,6 +20,10 @@ def get_patch_status(install_root: str, game_exe_path: str | None = None) -> str
     return pe_pipeline.detect_status(install_root, game_exe_path)["status"]
 
 
+def invalidate_status_cache() -> None:
+    pe_pipeline.invalidate_status_cache()
+
+
 def get_patch_detail(install_root: str, game_exe_path: str | None = None) -> dict[str, Any]:
     detail = pe_pipeline.detect_status(install_root, game_exe_path)
     master_on = get_master_enabled()

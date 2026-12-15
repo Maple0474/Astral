@@ -14,6 +14,7 @@ from pathlib import Path
 
 import flet as ft
 
+import modloader
 from core import config, events, i18n, paths, platform_utils
 from core.i18n import lazy, t
 from launcher import auth as auth_mod
@@ -72,6 +73,7 @@ class App:
         self._status_spec: tuple[str, dict] = ("status.ready", {})
         self._i18n_texts: list[tuple[ft.Text, str]] = []
         self._active_tab = "home"
+        self._mods_check_busy = threading.Event()
         self._picker = ft.FilePicker()
 
         p = self.page
@@ -257,7 +259,11 @@ class App:
             on_pwdlogin_click=lambda e: self._run_task(self._task_pwdlogin),
             on_choose_path_click=self.choose_game_path,
         )
-        self.mods_view = ModsView(reg_text=self._reg_text, log_msg=self.log_msg)
+        self.mods_view = ModsView(
+            reg_text=self._reg_text,
+            log_msg=self.log_msg,
+            on_request_refresh=self._refresh_mods_status_async,
+        )
         self.settings_view = SettingsView(
             reg_text=self._reg_text,
             log_msg=self.log_msg,
@@ -267,7 +273,7 @@ class App:
             on_switch_language=self._switch_language,
             on_toggle_tray=self._toggle_tray_from_settings,
             on_toggle_tray_confirm=self._toggle_tray_confirm,
-            on_exe_restored=lambda: self.mods_view.refresh_patch_status(),
+            on_exe_restored=lambda: self._refresh_mods_status_async(force=True),
         )
 
         self._tab_containers = {
@@ -337,7 +343,7 @@ class App:
             btn.style.bgcolor = C_PANEL_2 if tid == tab_id else None
             btn.update()
         if tab_id == "mods":
-            self.mods_view.refresh_patch_status()
+            self._refresh_mods_status_async(force=False)
 
     def _switch_language(self, e=None) -> None:
         new = "zh" if i18n.is_en() else "en"
@@ -384,6 +390,7 @@ class App:
                 path_dirty = False
                 qr_dirty = False
                 account_dirty = False
+                mods_detail = None
                 try:
                     while True:
                         kind, payload = self.q.get_nowait()
@@ -399,6 +406,8 @@ class App:
                             qr_dirty = True
                         elif kind == "account":
                             account_dirty = True
+                        elif kind == "mods_detail":
+                            mods_detail = payload
                 except queue.Empty:
                     pass
 
@@ -414,6 +423,8 @@ class App:
                     self.home_view.refresh_qr()
                 if account_dirty:
                     self.home_view.refresh_account()
+                if mods_detail is not None:
+                    self.mods_view.apply_patch_detail(mods_detail)
 
                 in_game = bool(
                     self.srv is not None and self.srv.handshake_done.is_set()
@@ -508,7 +519,28 @@ class App:
         text = "%s\n%s" % (root, mark) if mark else root
         self.home_view.refresh_path_display(text, ok=ok, do_update=do_update)
         self.settings_view.refresh_path_display(text, ok=ok, do_update=do_update)
-        self.mods_view.refresh_patch_status(do_update=do_update)
+        self.mods_view.refresh_plan_only(do_update=do_update)
+        if do_update and self._active_tab == "mods":
+            self._refresh_mods_status_async(force=False)
+
+    def _refresh_mods_status_async(self, force: bool = False) -> None:
+        if self._mods_check_busy.is_set():
+            return
+        self._mods_check_busy.set()
+        if force:
+            modloader.invalidate_status_cache()
+        self.mods_view.set_checking(do_update=True)
+
+        def _work():
+            try:
+                detail = modloader.get_patch_detail(
+                    game.get_install_root(), game.get_game_exe_path()
+                )
+                self.q.put(("mods_detail", detail))
+            finally:
+                self._mods_check_busy.clear()
+
+        self.page.run_thread(_work)
 
     def _open_github(self, e=None) -> None:
         url = (config.get("ui", "github_url", default="") or "").strip()
