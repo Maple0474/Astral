@@ -58,9 +58,11 @@ import inspect
 import flet as ft
 import flet_video
 
-import czn_lite as cl          # ← 真逻辑本体(同一目录)
 from core import config, events, i18n, paths, platform_utils
 from core.i18n import LazyMessage, lazy, t
+from launcher import auth as auth_mod
+from launcher import captcha as cap
+from launcher import game, runner
 
 # ---------------- 配色（现代暗色） ----------------
 C_BG        = "#0e1013"        # 页面底色
@@ -141,7 +143,7 @@ def resolve_ui_font(base_dir: Path):
         base_dir, custom_font=custom
     )
     if missing_custom:
-        cl.CONFIG_NOTES.append(lazy("gui.font_missing_cfg", path=missing_custom))
+        config.CONFIG_NOTES.append(lazy("gui.font_missing_cfg", path=missing_custom))
     return family, font_path, note
 
 
@@ -527,7 +529,7 @@ class App:
         i18n.set_language(new)
         config_err = None
         try:
-            cl.save_gui_setting("language", new)
+            config.save_ui_setting("language", new)
         except Exception as exc:
             config_err = exc
 
@@ -660,7 +662,7 @@ class App:
             return [tpl.format(**resolved)]
         if kind == "ev":
             _, ev = entry
-            return cl.render_ui(ev, lang_code=lc)
+            return events.render_ui(ev, lang_code=lc)
         _, raw_text, orig_lang = entry
         if orig_lang == lc:
             return [raw_text]
@@ -764,12 +766,13 @@ class App:
     # ================= 欢迎语 =================
     def _welcome(self):
         self.log_msg("gui.log.ready")
+        cfg_file = config.get_config_file()
         self.log_fmt(
             "[dbg] config      : {cfg}",
-            cfg=(cl._CONFIG_FILE if cl._CONFIG_FILE.exists()
+            cfg=(cfg_file if cfg_file.exists()
                  else lazy("gui.log.cfg_builtin_only")),
         )
-        for _n in cl.CONFIG_NOTES:
+        for _n in config.CONFIG_NOTES:
             self.log_msg("gui.log.cfg_note", note=_n)
         if self._font_note:
             self.log_msg("gui.log.ui_font", font=self._font_note)
@@ -777,9 +780,9 @@ class App:
             self.log_msg("gui.log.no_cjk_font")
         self.log_fmt(
             "[dbg]   install_root: {root}",
-            root=(cl.INSTALL_ROOT or lazy("gui.log.install_root_unset")),
+            root=(game.get_install_root() or lazy("gui.log.install_root_unset")),
         )
-        self.log_msg("gui.log.state_hint", path=cl.STATE_FILE)
+        self.log_msg("gui.log.state_hint", path=auth_mod.get_state_file())
         self.log_msg("gui.log.launch_tip")
 
     # ================= 结构化事件上屏 =================
@@ -792,11 +795,12 @@ class App:
 
     # ================= 游戏路径显示 =================
     def _refresh_path_display(self, do_update: bool = True):
-        root = cl.INSTALL_ROOT or t("panel.path_unset")
-        ok, _detail = cl.game_exe_probe(cl.INSTALL_ROOT)
-        exe_name = cl.game_exe_name()
+        install_root = game.get_install_root()
+        root = install_root or t("panel.path_unset")
+        ok, _detail = game.game_exe_probe(install_root)
+        exe_name = game.game_exe_name()
         mark = t("panel.exe_found", exe=exe_name) if ok else (
-            t("panel.exe_missing", exe=exe_name) if cl.INSTALL_ROOT else "")
+            t("panel.exe_missing", exe=exe_name) if install_root else "")
         self.path_text.value = "%s\n%s" % (root, mark) if mark else root
         self.path_text.color = C_FG if ok else C_DIM
         if do_update:
@@ -911,7 +915,7 @@ class App:
         click  —— 在场景图上按顺序点选，Stack 上叠圆形标记
         rotate —— 滑杆/拖图旋转，PIL 实时合成预览
         """
-        from captcha import encode_click, encode_rotate
+        from launcher.captcha import encode_click, encode_rotate
         from PIL import Image as PILImage
 
         fut = self.page.loop.create_future()
@@ -1207,15 +1211,17 @@ class App:
     # ---- 前置条件检查 (三种登录任务共用; 全部打印到日志) ----
     def _precondition_report(self) -> dict:
         """打印并返回前置条件状态。装路径/主程序是启动硬条件, 凭据是续期硬条件。"""
-        st_ok = cl.STATE_FILE.exists()
+        sf = auth_mod.get_state_file()
+        st_ok = sf.exists()
         has_rt = False
         if st_ok:
             try:
-                _st = json.loads(cl.STATE_FILE.read_text(encoding="utf-8"))
+                _st = json.loads(sf.read_text(encoding="utf-8"))
                 has_rt = bool(_st.get("launcher_refresh"))
             except Exception as e:
                 self.log_msg("gui.log.state_read_err", err=e)
-        exe_ok = cl.game_exe_probe(cl.INSTALL_ROOT)[0]
+        install_root = game.get_install_root()
+        exe_ok = game.game_exe_probe(install_root)[0]
         self.log_msg("gui.log.precond_header")
         self.log_fmt(
             "[dbg]   state.json    : {val}",
@@ -1227,25 +1233,25 @@ class App:
         )
         self.log_fmt(
             "[dbg]   install_root  : {val}",
-            val=(cl.INSTALL_ROOT or lazy("gui.log.precond_root_unset")),
+            val=(install_root or lazy("gui.log.precond_root_unset")),
         )
         self.log_fmt(
             "[dbg]   {exe} : {val}",
-            exe=cl.game_exe_name(),
+            exe=game.game_exe_name(),
             val=lazy("word.found_mark" if exe_ok else "word.missing_mark"),
         )
         return {"state": st_ok, "refresh": has_rt, "game_exe": exe_ok}
 
     # ---- 任务 1: 续期 (仅续期: 必须已有本地凭据, 与扫码登录职责分离) ----
     def _task_renew(self):
-        cl.set_stage("stage.silent_renew")
+        events.set_stage("stage.silent_renew")
         pre = self._precondition_report()
         if not (pre["state"] and pre["refresh"]):
             self.log_msg("gui.log.renew_no_creds")
             self.set_status("status.no_creds")
             return
         self.set_status("status.renewing")
-        auth = cl.StoveAuth()
+        auth = auth_mod.StoveAuth()
         if auth.load():
             self.log_msg("gui.log.renew_ok_saved")
             self.set_status("status.renewed")
@@ -1255,10 +1261,10 @@ class App:
 
     # ---- 任务 2: 扫码登录 (申请二维码 → 即时显示 → 轮询自动登录) ----
     def _task_qrlogin(self):
-        cl.set_stage("stage.qr_login")
+        events.set_stage("stage.qr_login")
         self.log_msg("gui.log.qr_intro")
         self.set_status("status.requesting_qr")
-        auth = cl.StoveAuth()
+        auth = auth_mod.StoveAuth()
         qr = auth.qr_create()
         self._write_qr(qr)               # 面板经 mtime 监视即时上屏
         sess = qr["session"]
@@ -1293,7 +1299,7 @@ class App:
     # 验证码无法自动解（click 点选 + rotate 旋转，都是 CV 任务），
     # 因此弹交互窗口由用户作答；协议细节见 captcha.py。
     def _task_pwdlogin(self):
-        cl.set_stage("stage.pwd_login")
+        events.set_stage("stage.pwd_login")
         self.log_msg("gui.log.pwd_intro")
         creds = self._credentials_sync()
         if not creds:
@@ -1302,7 +1308,7 @@ class App:
             return
         uid, pwd = creds
 
-        auth = cl.StoveAuth()
+        auth = auth_mod.StoveAuth()
         self.set_status("status.logging_in_pwd")
         data = auth.signin_password(uid, pwd)
         code = data.get("code")
@@ -1319,12 +1325,6 @@ class App:
         # ---- 49700：需要验证码 ----
         self.log_msg("gui.log.captcha_required")
         self.set_status("status.waiting_captcha")
-        try:
-            import captcha as cap
-        except Exception as e:
-            self.log_msg("gui.log.captcha_unavailable", err=e)
-            self.set_status("status.captcha_missing")
-            return
 
         token = cap.solve_login_captcha(auth, ui_ask=self._show_captcha_1,
                                         on_event=self.log_line)
@@ -1355,18 +1355,18 @@ class App:
 
     # ---- 任务 3: 启动游戏(全流程一键) ----
     def _task_launch(self):
-        cl.set_stage("stage.launch_game")
+        events.set_stage("stage.launch_game")
         if self._in_game:
             self.log_msg("gui.log.game_session_active")
             self.set_status("status.game_already_running")
             return
         pre = self._precondition_report()
         if not pre["game_exe"]:
-            exe = cl.game_exe_name()
+            exe = game.game_exe_name()
             self.log_msg("gui.log.game_exe_missing", exe=exe)
             self.set_status("status.exe_missing", exe=exe)
             return
-        auth = cl.StoveAuth()
+        auth = auth_mod.StoveAuth()
         if auth.load():
             self.log_msg("gui.log.silent_renew_ok")
         else:
@@ -1417,22 +1417,17 @@ class App:
 
         # 启动流程不碰更新：检查与下载一律由「下载游戏资源与更新」手动触发
 
-        required = cl.build_required_info(auth)
-        cl.validate_required_info(required)
+        required = runner.build_required_info(auth)
+        runner.validate_required_info(required)
         self.log_msg("gui.log.ri_check_ok", count=len(required),
                      length=len(str(required["access_token"])))
-        env = cl.build_env(auth, {})
+        env = runner.build_env(auth, {})
         if self._cancel.is_set():
             return
 
         self.set_status("status.starting_pipe")
-        # ★ 管道服务常驻复用（整个 GUI 生命周期只有一个实例）:
-        #   每次启动只更新本会话的 REQUIRED_INFO，不销毁重建。
-        #   历史教训: 旧实例残留 → 新游戏连到旧会话数据 → LoadUserData 卡断线;
-        #   而 stop()+重建 在句柄被占用时又会阻塞 → 二次启动卡死。
-        #   常驻单实例同时规避这两个问题。
         if self.srv is None or not self.srv.is_alive():
-            self.srv = cl.PipeServer(required)
+            self.srv = runner.PipeServer(required)
             self.srv.start()
         else:
             self.srv.info = required           # 同一实例，更新本会话数据
@@ -1444,7 +1439,7 @@ class App:
             time.sleep(0.1)
 
         self.set_status("status.launching_game")
-        if cl.launch_game(env):
+        if runner.launch_with_pipeline(env, log=self.log_line):
             self.log_msg("gui.log.game_launched")
             self.log_msg("gui.log.launch_criterion")
             self.set_status("status.game_running_pipe")
@@ -1454,14 +1449,15 @@ class App:
 
     # ---- 任务 4: 获取离线信息 (零联网采集 → 实际写入 state.json) ----
     def _task_collect(self):
-        cl.set_stage("stage.collect_offline")
+        events.set_stage("stage.collect_offline")
         self.set_status("status.collecting_offline")
-        info = cl.collect_local_info()
+        info = game.collect_local_info(caller_detail_fn=auth_mod._caller_detail)
         # 读-改-写 state.json: 保留已有凭据(launcher_refresh 等), 合并采集值
+        sf = auth_mod.get_state_file()
         st = {}
-        if cl.STATE_FILE.exists():
+        if sf.exists():
             try:
-                st = json.loads(cl.STATE_FILE.read_text(encoding="utf-8"))
+                st = json.loads(sf.read_text(encoding="utf-8"))
             except Exception:
                 st = {}
         account_keys = ("guid", "reg_dt", "birth_dt", "member_no",
@@ -1470,10 +1466,10 @@ class App:
                         "email_verify_yn")
         for k, v in info.items():
             st[k if k in account_keys else "device_" + k] = v
-        cl.STATE_FILE.parent.mkdir(parents=True, exist_ok=True)
-        cl.STATE_FILE.write_text(json.dumps(st, ensure_ascii=False, indent=1),
-                                 encoding="utf-8")
-        self.log_msg("gui.log.offline_written", path=cl.STATE_FILE)
+        sf.parent.mkdir(parents=True, exist_ok=True)
+        sf.write_text(json.dumps(st, ensure_ascii=False, indent=1),
+                      encoding="utf-8")
+        self.log_msg("gui.log.offline_written", path=sf)
         for k, v in info.items():
             if isinstance(v, list):
                 self.log_fmt("[dbg]   {k} =", k=k)
@@ -1490,11 +1486,11 @@ class App:
                 return
             self.log_msg("gui.log.install_root_detected", root=root)
             try:
-                cl.set_install_root(root)
+                game.set_install_root(root)
                 self.log_msg(
                     "gui.log.install_root_applied",
-                    exe=cl.game_exe_name(),
-                    state=lazy("word.found" if os.path.exists(cl.GAME_EXE_PATH)
+                    exe=game.game_exe_name(),
+                    state=lazy("word.found" if os.path.exists(game.get_game_exe_path())
                                else "word.still_missing"),
                 )
             except Exception as e:
@@ -1514,17 +1510,18 @@ class App:
     def _task_reset(self):
         self.set_status("status.clearing_offline")
         removed = []
+        sf = auth_mod.get_state_file()
         # 1) 凭据(exe 同目录) + 旧版主目录遗留
-        if cl.STATE_FILE.exists():
-            cl.STATE_FILE.unlink()
-            removed.append(str(cl.STATE_FILE))
+        if sf.exists():
+            sf.unlink()
+            removed.append(str(sf))
         legacy = Path.home() / ".czn-lite" / "state.json"
         if legacy.exists():
             legacy.unlink()
             removed.append(str(legacy))
         # 2) 配置侧: 本机动态键(install_root)置空回初始态, 常量键不动
-        cl.clear_device_config()
-        removed.append(lazy("gui.log.reset_root_cleared", path=cl._CONFIG_FILE))
+        game.clear_device_config()
+        removed.append(lazy("gui.log.reset_root_cleared", path=config.get_config_file()))
         # 3) 运行时产物
         for name in ("last_required_info.json", "last_env.json", "qr.png"):
             f = self._base_dir() / name
@@ -1545,7 +1542,7 @@ class App:
         放 worker 线程执行，避免大日志渲染卡住事件循环。"""
         def work():
             try:
-                out = cl.export_report(self._base_dir())
+                out = events.export_report(self._base_dir())
             except Exception as exc:
                 self.log_msg("gui.log.export_err", err=exc)
                 self.set_status("status.export_failed")
@@ -1738,29 +1735,29 @@ class App:
         try:
             path = await self._picker.get_directory_path(
                 dialog_title=t("dlg.picker.game_dir"),
-                initial_directory=cl.INSTALL_ROOT or None)
+                initial_directory=game.get_install_root() or None)
         except Exception as exc:
             self.log_msg("gui.log.picker_open_err", err=exc)
             return
         if not path:
             self.log_msg("gui.log.choose_path_cancelled")
             return
-        root, notes = cl.normalize_install_root(path)
+        root, notes = game.normalize_install_root(path)
         for n in notes:
             self.log_fmt("[dbg]   {note}", note=n)
-        ok, detail = cl.game_exe_probe(root)
+        ok, detail = game.game_exe_probe(root)
         if not ok:
             self.log_msg("gui.log.choose_path_exe_warn",
-                         exe=cl.game_exe_name(), detail=detail)
+                         exe=game.game_exe_name(), detail=detail)
         try:
-            cl.set_install_root(root)
+            game.set_install_root(root)
         except Exception as exc:
             self.log_msg("gui.log.config_write_err", err=exc)
             return
         self.log_msg(
             "gui.log.choose_path_ok",
             root=root,
-            exe=cl.game_exe_name(),
+            exe=game.game_exe_name(),
             state=lazy("word.found_mark" if ok else "word.missing_mark"),
         )
         self.set_status("status.path_set")
@@ -1817,7 +1814,7 @@ class App:
             await self._tray_enable_flow()
         # 记住开关状态：下次启动按 config 直接生效
         try:
-            cl.save_gui_setting("tray_enabled", self._tray is not None)
+            config.save_ui_setting("tray_enabled", self._tray is not None)
         except Exception as exc:
             self.log_msg("gui.log.config_write_err", err=exc)
 
