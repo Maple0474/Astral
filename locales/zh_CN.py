@@ -43,7 +43,6 @@ MESSAGES: dict[str, str] = {
     "btn.save": "保存",
     "btn.close": "关闭",
     "btn.quit": "退出",
-    "btn.minimize": "最小化",
     "btn.hide": "隐藏",
 
     # ---------------- 主界面面板 ----------------
@@ -144,12 +143,6 @@ MESSAGES: dict[str, str] = {
         "确定启用托盘模式吗？"
     ),
     "dlg.tray.balloon_enabled": "托盘模式已启用 —— 关闭窗口将先询问",
-    "dlg.tray.minimize_title": "最小化到任务栏",
-    "dlg.tray.minimize_body": (
-        "将把窗口最小化到任务栏，程序继续在后台运行。\n"
-        "正在执行的任务与游戏会话不会中断。\n\n"
-        "也可以直接点「退出」关闭启动器。"
-    ),
     "dlg.tray.hide_title": "隐藏到托盘",
     "dlg.tray.hide_body": (
         "将把窗口隐藏到托盘，程序继续在后台运行。\n"
@@ -277,9 +270,7 @@ MESSAGES: dict[str, str] = {
     "gui.log.tray_enabled": "[*] 托盘模式已启用：关闭窗口将先询问，再决定是否隐藏",
     "gui.log.tray_icon_err": "[!] 托盘图标注册失败（Shell_NotifyIcon 返回失败），系统托盘里不会出现图标",
     "gui.log.tray_wine_warn": "[!] Wine/Proton 下托盘图标依赖 Wine 的系统托盘桥接，KDE Plasma 等桌面上常常看不到图标",
-    "gui.log.tray_minimize_mode": "[*] 关闭窗口时将最小化到任务栏而不是隐藏，避免窗口找不回来（config.json → gui.tray_hide_mode）",
     "gui.log.tray_disabled": "[*] 托盘模式已关闭：关闭窗口将直接退出",
-    "gui.log.minimized_to_taskbar": "[*] 已最小化到任务栏 —— 程序仍在后台运行，游戏会话保持",
     "gui.log.hidden_to_tray": "[*] 已隐藏到托盘 —— 程序仍在后台运行，游戏会话保持",
     "gui.log.lang_switched_en": "[*] 界面语言已切换为英文",
     "gui.log.lang_switched_zh": "[*] 界面语言已切换为中文",

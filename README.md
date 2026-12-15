@@ -83,11 +83,10 @@ Wine/Proton 里没有「微软雅黑」，旧版界面会出现「启.游.」这
 
 ### 托盘
 
-Wine/Proton 下托盘图标依赖 Wine 的系统托盘桥接，KDE Plasma（尤其 Wayland）上常常看不到。
-因此 `gui.tray_hide_mode` 默认 `auto`：Wine/Proton 下关闭窗口改为**最小化到任务栏**，
-原生 Windows 下仍隐藏到托盘。可显式设为 `hide` 或 `minimize`。关闭窗口的询问框里也有「退出」按钮。
+启用托盘模式后，关闭窗口会先询问是否隐藏到托盘（隐藏后程序继续在后台运行，游戏会话保持；要真正退出可右键托盘图标 → 退出，或直接在询问框点击「退出」）。
 
 `gui.tray_enabled` 为 `true` 时启动即直接启用托盘，不再弹确认框；界面上的托盘开关会自动写回此项。
+Wine/Proton 下托盘图标依赖 Wine 的系统托盘桥接，KDE Plasma（尤其 Wayland）上可能看不到图标，请确认系统托盘桥接正常后再启用。
 
 ### 任务栏图标模糊（Lutris）
 
@@ -164,17 +163,16 @@ The `[dbg] UI font:` line at the top of the log shows which font was picked. If 
 no CJK font installed, install one (e.g. `sudo apt install fonts-noto-cjk`,
 `sudo pacman -S noto-fonts-cjk`) or drop a font file into `assets/fonts/`.
 
-### System tray under Wine / Proton
+### System tray
 
-Under Wine/Proton the tray icon depends on Wine's system tray bridge, which often does not
-show up in KDE Plasma's tray (especially on Wayland, or with Proton's Wayland driver).
-Hiding the window would then leave the launcher running with no way back, so
-`gui.tray_hide_mode` defaults to `auto`: under Wine/Proton closing the window **minimizes
-it to the taskbar** instead, while native Windows still hides it to the tray. Set it to
-`hide` or `minimize` to force either behaviour. The close dialog also has a **Quit** button.
+When tray mode is enabled, closing the window asks whether to hide it to the tray
+(the launcher keeps running in the background and the game session is preserved;
+right-click the tray icon → **Quit** or click **Quit** in the close dialog to exit).
 
 With `gui.tray_enabled: true` the tray is turned on at startup without a confirmation prompt;
 flipping the **Tray** switch in the UI saves this setting for you.
+Under Wine/Proton, the tray icon relies on Wine's system tray bridge and may not appear
+on desktops such as KDE Plasma (especially on Wayland).
 
 ### Blurry taskbar icon under Lutris
 

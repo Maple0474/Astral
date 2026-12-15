@@ -1881,19 +1881,7 @@ class App:
             self.log_msg("gui.log.tray_icon_err")
         if _is_wine():
             self.log_msg("gui.log.tray_wine_warn")
-        if self._tray_hide_mode() == "minimize":
-            self.log_msg("gui.log.tray_minimize_mode")
         self.set_status("status.tray_enabled")
-
-    def _tray_hide_mode(self) -> str:
-        """gui.tray_hide_mode：hide = 隐藏窗口（只能从托盘恢复）；
-        minimize = 最小化到任务栏；auto（默认）= Wine/Proton 下 minimize，
-        原生 Windows 下 hide。"""
-        mode = str(cl._cfg("gui", "tray_hide_mode", default="auto") or "auto")
-        mode = mode.strip().lower()
-        if mode in ("hide", "minimize"):
-            return mode
-        return "minimize" if _is_wine() else "hide"
 
     def _tray_off(self):
         if self._tray is not None:
@@ -1931,7 +1919,6 @@ class App:
 
     def _tray_restore(self):
         self.page.window.visible = True
-        self.page.window.minimized = False
         self.page.window.focused = True
         self.page.update()
         self.set_status("status.tray_restored")
@@ -1943,34 +1930,26 @@ class App:
         if self._tray is None:
             await self._really_close()
             return
-        minimize = self._tray_hide_mode() == "minimize"
         if cl._cfg_bool("gui", "tray_confirm_on_hide", default=True):
-            if minimize:
-                title = t("dlg.tray.minimize_title")
-                text = t("dlg.tray.minimize_body")
-            else:
-                title = t("dlg.tray.hide_title")
-                text = t("dlg.tray.hide_body")
-            choice = await self._ui_choice(title, text, [
-                ("cancel", t("btn.cancel"), False),
-                ("quit", t("btn.quit"), False),
-                ("hide", t("btn.minimize") if minimize else t("btn.hide"), True),
-            ], cancel_value="cancel")
+            choice = await self._ui_choice(
+                t("dlg.tray.hide_title"),
+                t("dlg.tray.hide_body"),
+                [
+                    ("cancel", t("btn.cancel"), False),
+                    ("quit", t("btn.quit"), False),
+                    ("hide", t("btn.hide"), True),
+                ],
+                cancel_value="cancel",
+            )
             if choice == "quit":
                 await self._really_close()
                 return
             if choice != "hide":
                 return
-        if minimize:
-            self.page.window.minimized = True
-        else:
-            self.page.window.visible = False
+        self.page.window.visible = False
         self.page.update()
         self._tray.set_tip("CZN Launcher Lite —— %s" % self.status_text.value)
-        if minimize:
-            self.log_msg("gui.log.minimized_to_taskbar")
-        else:
-            self.log_msg("gui.log.hidden_to_tray")
+        self.log_msg("gui.log.hidden_to_tray")
 
     async def _really_close(self):
         """真正的退出路径：置取消 → 停管道 → 摘托盘 → 销毁窗口，进程随即结束。"""

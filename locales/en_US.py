@@ -55,7 +55,6 @@ MESSAGES: dict[str, str] = {
     "btn.save": "Save",
     "btn.close": "Close",
     "btn.quit": "Quit",
-    "btn.minimize": "Minimize",
     "btn.hide": "Hide",
 
     # ---------------- Main UI panels ----------------
@@ -160,13 +159,6 @@ MESSAGES: dict[str, str] = {
         "Enable tray mode?"
     ),
     "dlg.tray.balloon_enabled": "Tray mode enabled — closing the window will ask first",
-    "dlg.tray.minimize_title": "Minimize to taskbar",
-    "dlg.tray.minimize_body": (
-        "The window will be minimized to the taskbar and the launcher keeps running "
-        "in the background.\n"
-        "Running tasks and the game session are not interrupted.\n\n"
-        "You can also click \"Quit\" to close the launcher."
-    ),
     "dlg.tray.hide_title": "Hide to tray",
     "dlg.tray.hide_body": (
         "The window will be hidden to the tray and the launcher keeps running in "
@@ -303,9 +295,7 @@ MESSAGES: dict[str, str] = {
     "gui.log.tray_enabled": "[*] Tray mode enabled: closing the window will ask whether to hide it",
     "gui.log.tray_icon_err": "[!] Tray icon registration failed (Shell_NotifyIcon returned an error), no icon will appear in the system tray",
     "gui.log.tray_wine_warn": "[!] Under Wine/Proton the tray icon relies on Wine's system tray bridge and often does not show up on desktops such as KDE Plasma",
-    "gui.log.tray_minimize_mode": "[*] Closing the window will minimize it to the taskbar instead of hiding it, so it can't get lost (config.json → gui.tray_hide_mode)",
     "gui.log.tray_disabled": "[*] Tray mode disabled: closing the window quits",
-    "gui.log.minimized_to_taskbar": "[*] Minimized to taskbar — still running in the background, game session kept",
     "gui.log.hidden_to_tray": "[*] Hidden to tray — still running in the background, game session kept",
     "gui.log.lang_switched_en": "[*] UI language switched to English",
     "gui.log.lang_switched_zh": "[*] UI language switched to Chinese",
