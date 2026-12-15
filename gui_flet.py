@@ -256,7 +256,6 @@ class App:
         self._in_game = False           # 游戏管道会话进行中(handshake_done)
         self._tray = None               # 托盘（默认不启用）
         self._tray_intents: "queue.Queue[str] | None" = None
-        self._last_route_ts = 0.0       # 网络标签静默刷新节流
         self._qr_show = True            # 二维码面板显示开关（隐私）
         self._log_entries: list[tuple] = []
         self._status_spec: tuple[str, dict] = ("status.ready", {})
@@ -575,21 +574,12 @@ class App:
         self.status_text = ft.Text(t("status.ready"), size=12.5, color=C_FG,
                                    expand=True, max_lines=1,
                                    overflow=ft.TextOverflow.ELLIPSIS)
-        self.lbl_net_btn = ft.Text(t("panel.net_placeholder"), size=12,
-                                   no_wrap=True)
-        self.btn_net = ft.TextButton(
-            content=ft.Row([ft.Icon(ft.Icons.LAN, size=15),
-                            self.lbl_net_btn],
-                           spacing=5, tight=True),
-            height=32, on_click=self._open_network,
-            style=ft.ButtonStyle(color=C_FG),
-        )
         status_bar = ft.Container(
             margin=ft.Margin.only(left=16, right=16, bottom=12),
-            padding=ft.Padding.only(left=12, right=8),
+            padding=ft.Padding.only(left=12, right=12),
             height=42, bgcolor=C_PANEL, border_radius=8,
             border=ft.Border.all(1, C_BORDER),
-            content=ft.Row([self.status_dot, self.status_text, self.btn_net],
+            content=ft.Row([self.status_dot, self.status_text],
                            spacing=8, vertical_alignment=ft.CrossAxisAlignment.CENTER),
         )
 
@@ -631,7 +621,6 @@ class App:
         self.tray_switch.label = t("nav.tray")
         self._update_launch_btn(do_update=False)
         self._refresh_path_display(do_update=False)
-        self._refresh_net_label(do_update=False)
 
         # 双向重渲染已有日志，保持中英文日志一致性
         self.log_view.controls = [
@@ -729,12 +718,6 @@ class App:
 
                 self._drain_tray()        # ★ 托盘意图只入队，这里执行
                 self._watch_qr()          # ★ 即时显示: 监视本地 qr.png
-
-                # 网络标签静默刷新（系统代理判定 30s TTL，这里跟节奏走）
-                now_mono = time.time()
-                if now_mono - self._last_route_ts >= 30:
-                    self._last_route_ts = now_mono
-                    self._report_route(quiet=True)
             except Exception as e:
                 try:
                     self.log_msg("gui.log.pump_error", err=e)
@@ -879,7 +862,6 @@ class App:
         )
         self.log_msg("gui.log.state_hint", path=cl.STATE_FILE)
         self.log_msg("gui.log.launch_tip")
-        self._report_route()
 
     # ================= 结构化事件上屏 =================
     def _on_event(self, ev):
@@ -888,62 +870,6 @@ class App:
         界面日志固定为最细粒度：所有事件、所有字段（含请求头与请求体）全部明文上屏。
         """
         self.q.put(("log", ("ev", ev)))
-
-    # ================= 网络路径指示 =================
-    def _refresh_net_label(self, do_update: bool = True):
-        """只刷新状态栏右侧网络按钮标签（切换语言时用，不额外追加路由日志）。"""
-        try:
-            route = cl.resolve_route("https://s-api.onstove.com/")
-        except Exception:
-            self.lbl_net_btn.value = t("panel.net_failed")
-            if do_update:
-                self.btn_net.update()
-            return
-        target = route.proxies.get("all") or t("word.direct")
-        if len(target) > 34:
-            target = target[:31] + "…"
-        label = t("panel.net_label", target=target)
-        self._last_route_label = label
-        self.lbl_net_btn.value = label
-        if do_update:
-            self.btn_net.update()
-
-    def _report_route(self, quiet=False):
-        """刷新状态栏右侧网络标签。
-
-        quiet=True（界面泵每 30s 调一次）：标签没变就不动；变了才记一条
-        变化日志并更新标签 —— 配合系统代理判定的 30s TTL，用户中途
-        开/关系统代理，最多半分钟内状态栏就会跟上。
-        """
-        try:
-            route = cl.resolve_route("https://s-api.onstove.com/")
-        except Exception as e:
-            self.log_msg("gui.log.route_resolve_err", err=e)
-            self.lbl_net_btn.value = t("panel.net_failed")
-            self.btn_net.update()
-            return
-        target = route.proxies.get("all") or t("word.direct")
-        if len(target) > 34:
-            target = target[:31] + "…"
-        label = t("panel.net_label", target=target)
-        if quiet and label == getattr(self, "_last_route_label", None):
-            return                          # 判定没变，不刷
-        src_msg = route.source_msg or route.source
-        dtl_msg = route.detail_msg if route.detail_msg is not None else route.detail
-        if quiet:
-            target_msg = route.proxies.get("all") or lazy("word.direct")
-            if isinstance(target_msg, str) and len(target_msg) > 34:
-                target_msg = target_msg[:31] + "…"
-            self.log_msg(
-                "gui.log.route_changed",
-                label=lazy("panel.net_label", target=target_msg),
-                source=src_msg,
-            )
-        elif route.detail:
-            self.log_msg("gui.log.route_info", source=src_msg, detail=dtl_msg)
-        self._last_route_label = label
-        self.lbl_net_btn.value = label
-        self.btn_net.update()
 
     # ================= 游戏路径显示 =================
     def _refresh_path_display(self, do_update: bool = True):
@@ -1297,67 +1223,6 @@ class App:
         """worker 线程里被 captcha 模块调用：弹 Flet 验证码对话框并等待。"""
         return self.page.run_task(self._ui_show_captcha, step).result()
 
-    # ================= 网络设置 =================
-    async def _open_network(self, e=None):
-        """网络设置：直连 / 系统代理 / 手动代理。写回 config.json 即时生效。"""
-        cfg = cl.network_config()
-        e_url = ft.TextField(label=t("dlg.net.proxy_url"),
-                             value=cfg["manual_url"], width=460)
-        e_byp = ft.TextField(label=t("dlg.net.bypass"),
-                             value=cfg["manual_bypass"], width=460)
-        e_user = ft.TextField(label=t("dlg.net.username"),
-                              value=cfg["manual_username"], width=224)
-        e_pwd = ft.TextField(label=t("dlg.net.password"),
-                             value=cfg["manual_password"], width=224,
-                             password=True, can_reveal_password=True)
-
-        def radio(value, text):
-            return ft.Radio(value=value, label=text)
-
-        group = ft.RadioGroup(
-            value=cfg["mode"] if cfg["mode"] in ("direct", "system", "manual")
-            else "direct",
-            content=ft.Column([
-                radio("direct", t("dlg.net.mode_direct")),
-                radio("system", t("dlg.net.mode_system")),
-                radio("manual", t("dlg.net.mode_manual")),
-            ], spacing=4, tight=True),
-        )
-
-        def save(_e=None):
-            mode = group.value or "direct"
-            if mode == "manual" and not (e_url.value or "").strip():
-                self.log_msg("gui.log.manual_proxy_empty")
-            cl.save_network_config(mode=mode, manual_url=(e_url.value or "").strip(),
-                                   manual_username=(e_user.value or "").strip(),
-                                   manual_password=e_pwd.value or "",
-                                   manual_bypass=(e_byp.value or "").strip())
-            self.log_msg("gui.log.net_saved")
-            self._report_route()
-            self.page.pop_dialog()
-
-        dlg = ft.AlertDialog(
-            modal=True, title=ft.Text(t("dlg.net.title")),
-            content=ft.Container(
-                width=500,
-                content=ft.Column([
-                    ft.Text(t("dlg.net.route_heading"), size=13,
-                            weight=ft.FontWeight.BOLD),
-                    group,
-                    e_url, e_byp,
-                    ft.Row([e_user, e_pwd], spacing=10),
-                    ft.Text(t("dlg.net.auth_note"), size=11, color=C_DIM),
-                ], spacing=8, tight=True, scroll=ft.ScrollMode.AUTO, height=330),
-            ),
-            actions=[
-                ft.TextButton(t("btn.cancel"),
-                              on_click=lambda e: self.page.pop_dialog()),
-                ft.FilledButton(t("btn.save"), on_click=save),
-            ],
-            actions_alignment=ft.MainAxisAlignment.END,
-        )
-        self._show_dialog(dlg)
-
     # ================= 使用说明 / GitHub =================
     def _open_github(self, e=None):
         url = (cl._cfg("gui", "github_url", default="") or "").strip()
@@ -1450,10 +1315,6 @@ class App:
             exe=cl.game_exe_name(),
             val=lazy("word.found_mark" if exe_ok else "word.missing_mark"),
         )
-        if cl.NET_PREFLIGHT:
-            ok, detail = cl.preflight()
-            self.log_msg("gui.log.preflight", mark=("+" if ok else "!"),
-                         detail=detail)
         return {"state": st_ok, "refresh": has_rt, "game_exe": exe_ok}
 
     # ---- 任务 1: 续期 (仅续期: 必须已有本地凭据, 与扫码登录职责分离) ----

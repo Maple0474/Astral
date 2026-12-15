@@ -265,22 +265,8 @@ def _cfg_int(*path, default=0):
         return default
 
 
-NET_MODE = str(_cfg("network", "mode", default="direct") or "direct").strip().lower()
-NET_READ_WININET = _cfg_bool("network", "system_read_wininet", default=True)
-NET_READ_WINHTTP = _cfg_bool("network", "system_read_winhttp", default=True)
-NET_USE_PAC = _cfg_bool("network", "system_use_pac", default=True)
-NET_SYS_BYPASS_EXTRA = str(_cfg("network", "system_bypass_extra", default="") or "")
-NET_MANUAL_URL = str(_cfg("network", "manual_url", default="") or "")
-NET_MANUAL_USER = str(_cfg("network", "manual_username", default="") or "")
-NET_MANUAL_PASS = str(_cfg("network", "manual_password", default="") or "")
-NET_MANUAL_BYPASS = str(_cfg("network", "manual_bypass", default="") or "")
-NET_HOST_OVERRIDES = _cfg("network", "host_overrides", default=None)
-NET_READ_TIMEOUT = _cfg_int("network", "read_timeout", default=20)
-NET_CONNECT_TIMEOUT = _cfg_int("network", "connect_timeout", default=10)
-NET_RETRY = _cfg_int("network", "retry", default=0)
-NET_VERIFY_TLS = _cfg_bool("network", "verify_tls", default=True)
-NET_PREFLIGHT = _cfg_bool("network", "preflight", default=False)
-NET_LOG_DECISIONS = _cfg_bool("network", "log_decisions", default=True)
+CONNECT_TIMEOUT = 10
+READ_TIMEOUT = 20
 
 LOG_EXPORT_REVEAL = _cfg_bool("log", "export_reveal_secrets", default=False)
 LOG_MASK_TAIL = _cfg_int("log", "mask_keep_tail", default=4)
@@ -296,41 +282,6 @@ APP_VERSION = str(_cfg("app", "version", default="") or "")
 # 界面语言：gui.language = auto（跟随系统）| zh | en。GUI 与控制台共用。
 UI_LANGUAGE = i18n.set_language(_cfg("gui", "language", default="auto"))
 
-# ====================================================================
-# 网络路径解析
-# --------------------------------------------------------------------
-# 三条实测结论决定了这里的写法：
-#  ① curl_cffi 未显式传 proxies 时不会 setopt(CURLOPT_PROXY)，libcurl 遂回落到
-#     读 http_proxy/https_proxy/all_proxy 环境变量 —— 会「静默走代理」，
-#     使 README 承诺的「免代理裸连」失效。
-#  ② 因此直连必须显式传 {"all": ""}：只有空串才会真正关掉代理；
-#     proxies={"all": None} 与 proxy="" 都会被 curl_cffi 的判断吃掉，无效。
-#  ③ PAC 是 per-URL 的，所以路由按 host 解析并缓存，不能只算一次。
-# ====================================================================
-@dataclass(frozen=True)
-class Route:
-    """一次请求的网络路径决策结果。"""
-    proxies: dict          # 直接喂给 curl_cffi；直连 = {"all": ""}
-    source: str            # 默认直连 / 手动 / 按域名覆盖 / 系统(WinINET|PAC|WPAD)
-    detail: str            # 人可读依据，进日志
-    host: str = ""
-    source_msg: object = None
-    detail_msg: object = None
-
-
-def _make_route(proxies, source_key, detail, host="", detail_msg=None):
-    src_lazy = lazy(source_key)
-    dtl_lazy = detail_msg if detail_msg is not None else detail
-    return Route(
-        proxies=proxies,
-        source=str(src_lazy),
-        detail=str(dtl_lazy),
-        host=host,
-        source_msg=src_lazy,
-        detail_msg=dtl_lazy,
-    )
-
-
 _STAGE_KEY_ALIASES = {
     "启动": "stage.startup",
     "静默续期": "stage.silent_renew",
@@ -342,12 +293,6 @@ _STAGE_KEY_ALIASES = {
     "兑换游戏级令牌": "stage.token_exchange",
 }
 
-_DIRECT = {"all": ""}
-# 系统代理判定的缓存秒数：过期后重判（判定结果没变就静默续期）。
-# 用户中途在系统里开/关代理，最多 TTL 秒后被看见。
-_SYSTEM_ROUTE_TTL = 30.0
-_NET_CACHE = {}
-_NET_LOCK = threading.Lock()
 _STAGE = {"key": "stage.startup"}
 
 
@@ -365,325 +310,6 @@ def stage():
 def _host_of(url):
     m = re.match(r"^[a-zA-Z][a-zA-Z0-9+.\-]*://([^/:?#]+)", str(url or ""))
     return m.group(1).lower() if m else ""
-
-
-def _scheme_of(url):
-    m = re.match(r"^([a-zA-Z][a-zA-Z0-9+.\-]*)://", str(url or ""))
-    return m.group(1).lower() if m else "http"
-
-
-def _bypass_match(host, bypass):
-    """绕过表匹配：';' 分隔，'*' 通配，'<local>' = 不含点的主机名。"""
-    if not host or not bypass:
-        return False
-    for item in str(bypass).split(";"):
-        item = item.strip().lower()
-        if not item:
-            continue
-        if item == "<local>":
-            if "." not in host:
-                return True
-            continue
-        if item.startswith("*"):
-            if host.endswith(item[1:]):
-                return True
-        elif item.endswith("*"):
-            if host.startswith(item[:-1]):
-                return True
-        elif host == item or host.endswith("." + item):
-            return True
-    return False
-
-
-def _normalize_proxy(text):
-    """补全代理串：缺 scheme 补 http://；配了账号密码则注入。"""
-    text = str(text or "").strip()
-    if not text:
-        return ""
-    if "://" not in text:
-        text = "http://" + text
-    if NET_MANUAL_USER:
-        scheme, sep, rest = text.partition("://")
-        if sep and "@" not in rest:
-            from urllib.parse import quote
-            auth = "%s:%s" % (quote(NET_MANUAL_USER, safe=""),
-                              quote(NET_MANUAL_PASS or "", safe=""))
-            text = "%s://%s@%s" % (scheme, auth, rest)
-    return text
-
-
-def _split_proxy(proxy, url):
-    """系统代理串可能是 'host:port'，也可能是 'http=h:p;https=h:p;ftp=...'。"""
-    proxy = str(proxy or "").strip()
-    if "=" not in proxy:
-        return proxy
-    table = {}
-    for item in proxy.split(";"):
-        key, _, val = item.partition("=")
-        table[key.strip().lower()] = val.strip()
-    return table.get(_scheme_of(url)) or table.get("http") or ""
-
-
-# ---- WinHTTP API（读系统代理；PAC/WPAD 求值 libcurl 自己做不到） ----
-_WINHTTP = None
-
-_WINHTTP_AUTOPROXY_AUTO_DETECT = 0x00000001
-_WINHTTP_AUTOPROXY_CONFIG_URL = 0x00000002
-_WINHTTP_AUTO_DETECT_DHCP = 0x00000001
-_WINHTTP_AUTO_DETECT_DNS_A = 0x00000002
-_WINHTTP_ACCESS_TYPE_NAMED_PROXY = 3
-
-
-class _IE_PROXY_CONFIG(ctypes.Structure):
-    _fields_ = [("fAutoDetect", wintypes.BOOL),
-                ("lpszAutoConfigUrl", wintypes.LPWSTR),
-                ("lpszProxy", wintypes.LPWSTR),
-                ("lpszProxyBypass", wintypes.LPWSTR)]
-
-
-class _AUTOPROXY_OPTIONS(ctypes.Structure):
-    _fields_ = [("dwFlags", wintypes.DWORD),
-                ("dwAutoDetectFlags", wintypes.DWORD),
-                ("lpszAutoConfigUrl", wintypes.LPCWSTR),
-                ("lpvReserved", ctypes.c_void_p),
-                ("dwReserved", wintypes.DWORD),
-                ("fAutoLogonIfChallenged", wintypes.BOOL)]
-
-
-class _PROXY_INFO(ctypes.Structure):
-    _fields_ = [("dwAccessType", wintypes.DWORD),
-                ("lpszProxy", wintypes.LPWSTR),
-                ("lpszProxyBypass", wintypes.LPWSTR)]
-
-
-def _winhttp():
-    """惰性加载 winhttp.dll。★ WinHttpOpen 返回 HANDLE，必须显式声明 restype，
-    否则 ctypes 默认 c_int 会截断指针，后续调用全部报 err=6（无效句柄）。"""
-    global _WINHTTP
-    if _WINHTTP is None:
-        try:
-            lib = ctypes.WinDLL("winhttp", use_last_error=True)
-            lib.WinHttpOpen.restype = wintypes.HANDLE
-            lib.WinHttpOpen.argtypes = [wintypes.LPCWSTR, wintypes.DWORD,
-                                        wintypes.LPCWSTR, wintypes.LPCWSTR,
-                                        wintypes.DWORD]
-            lib.WinHttpCloseHandle.argtypes = [wintypes.HANDLE]
-            lib.WinHttpGetIEProxyConfigForCurrentUser.restype = wintypes.BOOL
-            lib.WinHttpGetProxyForUrl.restype = wintypes.BOOL
-            lib.WinHttpGetProxyForUrl.argtypes = [wintypes.HANDLE, wintypes.LPCWSTR,
-                                                  ctypes.c_void_p, ctypes.c_void_p]
-            _WINHTTP = lib
-        except Exception:
-            _WINHTTP = False
-    return _WINHTTP or None
-
-
-def _system_proxy_static():
-    """读系统代理配置。返回 (proxy, bypass, pac_url, autodetect) 或 None。"""
-    lib = _winhttp()
-    if not lib:
-        return None
-    try:
-        cfg = _IE_PROXY_CONFIG()
-        if not lib.WinHttpGetIEProxyConfigForCurrentUser(ctypes.byref(cfg)):
-            return None
-        return (cfg.lpszProxy or "", cfg.lpszProxyBypass or "",
-                cfg.lpszAutoConfigUrl or "", bool(cfg.fAutoDetect))
-    except Exception:
-        return None
-
-
-def _system_proxy_for_url(url, pac_url=None, autodetect=False):
-    """按 URL 求值系统代理（PAC / WPAD）。返回 (是否成功, 代理串或 None, 说明)。"""
-    lib = _winhttp()
-    if not lib:
-        return False, None, lazy("net.winhttp_unavail")
-    handle = lib.WinHttpOpen("czn-lite", 0, None, None, 0)
-    if not handle:
-        return False, None, lazy("net.winhttp_open_err")
-    try:
-        opts = _AUTOPROXY_OPTIONS()
-        opts.fAutoLogonIfChallenged = True
-        if pac_url:
-            opts.dwFlags |= _WINHTTP_AUTOPROXY_CONFIG_URL
-            opts.lpszAutoConfigUrl = pac_url
-        if autodetect:
-            opts.dwFlags |= _WINHTTP_AUTOPROXY_AUTO_DETECT
-            opts.dwAutoDetectFlags = _WINHTTP_AUTO_DETECT_DHCP | _WINHTTP_AUTO_DETECT_DNS_A
-        if not opts.dwFlags:
-            return False, None, lazy("net.no_autoproxy")
-        info = _PROXY_INFO()
-        if not lib.WinHttpGetProxyForUrl(handle, url, ctypes.byref(opts),
-                                         ctypes.byref(info)):
-            return False, None, lazy("net.get_proxy_err", code=ctypes.get_last_error())
-        if info.dwAccessType == _WINHTTP_ACCESS_TYPE_NAMED_PROXY:
-            return True, (info.lpszProxy or None), lazy("net.eval_ok")
-        return True, None, lazy("net.pac_wpad_direct")
-    except Exception as e:
-        return False, None, lazy("net.eval_err", err=e)
-    finally:
-        try:
-            lib.WinHttpCloseHandle(handle)
-        except Exception:
-            pass
-
-
-def _system_route(url, host):
-    """把系统代理配置转成 Route（静态 → PAC → WPAD → 直连）。"""
-    if not (NET_READ_WININET or NET_READ_WINHTTP):
-        return _make_route(_DIRECT, "net.src.system", "", host,
-                           detail_msg=lazy("net.dtl.sys_disabled"))
-    cfg = _system_proxy_static()
-    if cfg is None:
-        return _make_route(_DIRECT, "net.src.system", "", host,
-                           detail_msg=lazy("net.dtl.sys_unreadable"))
-    proxy, bypass, pac_url, autodetect = cfg
-    bypass_all = ";".join(x for x in (bypass, NET_SYS_BYPASS_EXTRA) if x)
-
-    if pac_url and NET_USE_PAC:
-        ok, found, note = _system_proxy_for_url(url, pac_url=pac_url)
-        if not ok:
-            return _make_route(_DIRECT, "net.src.pac", "", host,
-                               detail_msg=lazy("net.dtl.pac_failed", note=note))
-        if not found:
-            return _make_route(_DIRECT, "net.src.pac", "", host,
-                               detail_msg=lazy("net.dtl.pac_direct"))
-        return _make_route({"all": _normalize_proxy(found)}, "net.src.pac", found, host)
-
-    if autodetect and NET_USE_PAC:
-        ok, found, note = _system_proxy_for_url(url, autodetect=True)
-        if ok and found:
-            return _make_route({"all": _normalize_proxy(found)}, "net.src.wpad", found, host)
-        if ok:
-            return _make_route(_DIRECT, "net.src.wpad", "", host,
-                               detail_msg=lazy("net.dtl.wpad_direct"))
-
-    if not proxy:
-        return _make_route(_DIRECT, "net.src.system", "", host,
-                           detail_msg=lazy("net.dtl.sys_not_enabled"))
-    if _bypass_match(host, bypass_all):
-        return _make_route(_DIRECT, "net.src.system", "", host,
-                           detail_msg=lazy("net.dtl.sys_bypass"))
-    found = _split_proxy(proxy, url)
-    return _make_route({"all": _normalize_proxy(found)}, "net.src.wininet", found, host)
-
-
-def resolve_route(url):
-    """解析一次请求的网络路径：手动 > 按域名覆盖 > 系统代理 > 默认直连。
-
-    结果按 (模式, host, 覆盖项) 缓存 —— 因为 PAC 是 per-URL 的。
-    系统代理模式的判定有 TTL：用户可能中途在系统里开/关代理，
-    永久缓存会让「判定那一刻没开代理」变成永远直连。过期重判时
-    若结论没变就静默续期（不刷日志），变了才记一条变化事件。
-    """
-    host = _host_of(url)
-    override = None
-    if isinstance(NET_HOST_OVERRIDES, dict):
-        override = NET_HOST_OVERRIDES.get(host)
-        if override is None:
-            for key, val in NET_HOST_OVERRIDES.items():
-                key = str(key)
-                if key.startswith("*") and host.endswith(key[1:]):
-                    override = val
-                    break
-
-    cache_key = (NET_MODE, host, str(override))
-    now = time.time()
-    with _NET_LOCK:
-        cached = _NET_CACHE.get(cache_key)
-    if cached is not None:
-        cached_ts, cached_route = cached
-        if NET_MODE != "system" or now - cached_ts <= _SYSTEM_ROUTE_TTL:
-            return cached_route
-        stale = cached_route
-    else:
-        stale = None
-
-    if override is not None:
-        text = str(override).strip()
-        if text.lower() in ("direct", "none", "off", ""):
-            route = _make_route(_DIRECT, "net.src.override", "", host,
-                                detail_msg=lazy("net.dtl.host_direct", host=host))
-        else:
-            norm = _normalize_proxy(text)
-            route = _make_route({"all": norm}, "net.src.override",
-                                "%s → %s" % (host, norm), host)
-    elif NET_MODE == "manual":
-        manual = _normalize_proxy(NET_MANUAL_URL)
-        if not manual:
-            route = _make_route(_DIRECT, "net.src.manual", "", host,
-                                detail_msg=lazy("net.dtl.manual_empty"))
-        elif _bypass_match(host, NET_MANUAL_BYPASS):
-            route = _make_route(_DIRECT, "net.src.manual", "", host,
-                                detail_msg=lazy("net.dtl.manual_bypass"))
-        else:
-            route = _make_route({"all": manual}, "net.src.manual", manual, host)
-    elif NET_MODE == "system":
-        route = _system_route(url, host)
-    else:
-        route = _make_route(_DIRECT, "net.src.default_direct",
-                            "network.mode=%s" % NET_MODE, host)
-
-    with _NET_LOCK:
-        _NET_CACHE[cache_key] = (now, route)
-
-    changed = (stale is not None and
-               (stale.source, stale.proxies.get("all"))
-               != (route.source, route.proxies.get("all")))
-    if changed and NET_LOG_DECISIONS:
-        old_p = stale.proxies.get("all") or lazy("word.direct")
-        new_p = route.proxies.get("all") or lazy("word.direct")
-        record("route", stage=stage(), host=host,
-               source=route.source_msg or route.source,
-               proxy=new_p,
-               detail=lazy("net.dtl.sys_changed", old=old_p, new=new_p))
-    elif stale is None and NET_LOG_DECISIONS:
-        record("route", stage=stage(), host=host,
-               source=route.source_msg or route.source,
-               proxy=(route.proxies.get("all") or lazy("word.direct")),
-               detail=(route.detail_msg if route.detail_msg is not None else route.detail))
-    return route
-
-
-def reset_route_cache():
-    """配置变化后清缓存（GUI 改设置或切换语言时调用）。"""
-    with _NET_LOCK:
-        _NET_CACHE.clear()
-
-
-i18n.add_listener(lambda _lang: reset_route_cache())
-
-
-def preflight(timeout=8):
-    """代理连通性预检：按当前路由访问一次 API 根，返回 (是否通, 说明)。
-
-    仅在 network.preflight 打开时被调用；失败不致命，只写日志。
-    """
-    url = API + "/"
-    route = resolve_route(url)
-    target = route.proxies.get("all") or t("word.direct")
-    started = time.time()
-    try:
-        session = requests.Session(impersonate="chrome", default_headers=False,
-                                   http_version=CurlHttpVersion.V1_1)
-        session.headers.clear()
-        session.get(url, timeout=(min(5, timeout), timeout),
-                    proxies=route.proxies)
-        return True, t("net.preflight_ok", target=target,
-                       ms=int((time.time() - started) * 1000))
-    except Exception as e:
-        return False, t("net.preflight_err", target=target, err=str(e)[:160])
-
-
-def network_summary():
-    """当前网络路径摘要，供界面状态条与导出日志显示。"""
-    probe = "%s://%s/" % ("https", "s-api.onstove.com")
-    try:
-        route = resolve_route(probe)
-    except Exception as e:
-        return t("net.summary_err", err=e)
-    target = route.proxies.get("all") or t("word.direct")
-    return t("net.summary_ok", target=target, source=route.source)
 
 
 # ====================================================================
@@ -795,7 +421,7 @@ def _fmt_ts(t):
     return base + (".%03d" % int((t % 1) * 1000) if LOG_TS_MS else "")
 
 
-_LEAD_KEYS = ("stage", "method", "url", "host", "proxy", "route_source", "status",
+_LEAD_KEYS = ("stage", "method", "url", "host", "status",
               "ms", "code", "message", "tag", "event", "what", "step", "ok",
               "type", "where", "source", "detail", "value_len", "keys")
 
@@ -880,26 +506,13 @@ def _write_log_file(ev):
 
 
 def env_snapshot():
-    """环境快照：系统代理 / PAC / 环境变量 / 最终路径决策。"""
-    snap = {"network_mode": NET_MODE}
+    """环境快照：运行时基础信息。"""
     if not LOG_ENV_SNAPSHOT:
-        return snap
-    cfg = _system_proxy_static()
-    if cfg:
-        proxy, bypass, pac_url, autodetect = cfg
-        snap["system_proxy"] = proxy or t("report.disabled")
-        snap["system_bypass"] = bypass[:200]
-        snap["pac_url"] = pac_url or t("report.none")
-        snap["autodetect"] = autodetect
-    else:
-        snap["system_proxy"] = t("report.read_failed")
-    snap["env_proxy"] = {k: os.environ[k] for k in
-                         ("http_proxy", "https_proxy", "all_proxy", "no_proxy",
-                          "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY")
-                         if os.environ.get(k)} or t("report.not_set")
-    snap["verify_tls"] = NET_VERIFY_TLS
-    snap["route"] = network_summary()
-    return snap
+        return {}
+    return {
+        "platform": sys.platform,
+        "python": sys.version.split()[0],
+    }
 
 
 def export_report(out_dir=None, revealed=None):
@@ -1319,51 +932,6 @@ def clear_device_config():
     set_install_root("")
 
 
-# ---- 网络设置（界面可改，写回 config.json 并即时生效） ----
-def network_config():
-    """当前网络设置（供界面回显）。"""
-    return {"mode": NET_MODE, "manual_url": NET_MANUAL_URL,
-            "manual_username": NET_MANUAL_USER,
-            "manual_password": NET_MANUAL_PASS,
-            "manual_bypass": NET_MANUAL_BYPASS}
-
-
-def save_network_config(mode=None, manual_url=None, manual_username=None,
-                        manual_password=None, manual_bypass=None):
-    """只改 network 段的这几个键，其余配置保持不变；写完清路由缓存即时生效。"""
-    data = {}
-    if _CONFIG_FILE.exists():
-        try:
-            data = _loads_config(
-                _decode_config(_CONFIG_FILE.read_bytes()) or "") or {}
-        except OSError:
-            data = {}
-    if not isinstance(data, dict):
-        data = {}
-    node = data.get("network")
-    if not isinstance(node, dict):
-        node = {}
-        data["network"] = node
-    for key, value in (("mode", mode), ("manual_url", manual_url),
-                       ("manual_username", manual_username),
-                       ("manual_password", manual_password),
-                       ("manual_bypass", manual_bypass)):
-        if value is not None:
-            node[key] = value
-    _CONFIG_FILE.write_text(json.dumps(data, ensure_ascii=False, indent=1),
-                            encoding="utf-8")
-
-    global NET_MODE, NET_MANUAL_URL, NET_MANUAL_USER, NET_MANUAL_PASS, \
-        NET_MANUAL_BYPASS
-    NET_MODE = str(node.get("mode", NET_MODE) or "direct").strip().lower()
-    NET_MANUAL_URL = str(node.get("manual_url", NET_MANUAL_URL) or "")
-    NET_MANUAL_USER = str(node.get("manual_username", NET_MANUAL_USER) or "")
-    NET_MANUAL_PASS = str(node.get("manual_password", NET_MANUAL_PASS) or "")
-    NET_MANUAL_BYPASS = str(node.get("manual_bypass", NET_MANUAL_BYPASS) or "")
-    reset_route_cache()
-    return network_config()
-
-
 # ====================================================================
 # 0. 账号密码登录用的密码字段变换
 # --------------------------------------------------------------------
@@ -1427,28 +995,18 @@ class _LoggedSession:
         return self._request(method, url, **kw)
 
     def _request(self, method, url, **kw):
-        route = resolve_route(url)
-        # ★ 必须显式传：直连时为 {"all": ""}，否则被环境变量静默劫持
-        kw.setdefault("proxies", route.proxies)
-        # 超时统一成 (连接, 读取)：连接上界取 network.connect_timeout，
-        # 读取沿用调用方给的值（调用方给的是总超时，这里只补连接上界）
-        read_t = kw.get("timeout") or NET_READ_TIMEOUT
-        if NET_CONNECT_TIMEOUT > 0 and isinstance(read_t, (int, float)):
-            kw["timeout"] = (min(NET_CONNECT_TIMEOUT, read_t), read_t)
+        host = _host_of(url)
+        read_t = kw.get("timeout") or READ_TIMEOUT
+        if CONNECT_TIMEOUT > 0 and isinstance(read_t, (int, float)):
+            kw["timeout"] = (min(CONNECT_TIMEOUT, read_t), read_t)
         else:
             kw["timeout"] = read_t
-        if not NET_VERIFY_TLS:
-            kw["verify"] = False
-        if NET_RETRY:
-            kw.setdefault("retry", NET_RETRY)
 
         body = kw.get("json")
         # 实际发出的请求头 = 会话级 + 本次请求级（调用方都用后者）
         sent_headers = dict(self._s.headers or {})
         sent_headers.update(kw.get("headers") or {})
-        record("req", stage=stage(), method=method, url=url, host=route.host,
-               proxy=(route.proxies.get("all") or lazy("word.direct")),
-               route_source=(route.source_msg or route.source),
+        record("req", stage=stage(), method=method, url=url, host=host,
                headers=sent_headers,
                body=body if isinstance(body, dict) else None,
                params=kw.get("params"))
@@ -1460,7 +1018,7 @@ class _LoggedSession:
                    type=type(e).__name__, message=str(e)[:400],
                    ms=int((time.time() - started) * 1000))
             raise
-        record("resp", stage=stage(), method=method, host=route.host,
+        record("resp", stage=stage(), method=method, host=host,
                status=getattr(resp, "status_code", None),
                ms=int((time.time() - started) * 1000))
         return resp

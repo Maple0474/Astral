@@ -22,12 +22,9 @@ DEFAULT_HELP = (
     "5. state.json contains your login credentials — treat it like your password "
     "and never upload it. The on-screen log is plain text (includes credentials); "
     "\"Export log\" writes a redacted feedback log that is safe to share.\n"
-    "6. Proxy settings live under \"Network\" at the bottom right of the status "
-    "bar: Direct / Follow system proxy / Manual. Changes apply immediately and "
-    "only affect the launcher's own requests, not the game's traffic.\n"
-    "7. Language: use the language button in the top bar to switch between "
+    "6. Language: use the language button in the top bar to switch between "
     "Chinese and English instantly; the preference is saved to config.json.\n"
-    "8. This project is for personal study only; any commercial use is "
+    "7. This project is for personal study only; any commercial use is "
     "prohibited. You bear all legal responsibility arising from its use."
 )
 
@@ -70,9 +67,6 @@ MESSAGES: dict[str, str] = {
     "panel.path_unset": "Not set (Collect offline info / Choose game path)",
     "panel.exe_found": "✓ {exe} found",
     "panel.exe_missing": "✗ {exe} missing",
-    "panel.net_placeholder": "Network: —",
-    "panel.net_label": "Network: {target}",
-    "panel.net_failed": "Network: resolve failed",
 
     # ---------------- Common state words ----------------
     "word.found": "found",
@@ -82,7 +76,6 @@ MESSAGES: dict[str, str] = {
     "word.missing_mark": "missing ✗",
     "word.yes": "yes",
     "word.no": "no",
-    "word.direct": "direct",
     "word.qr_expired": "expired",
     "word.qr_closed": "closed",
 
@@ -150,17 +143,6 @@ MESSAGES: dict[str, str] = {
     "dlg.captcha.angle_label": "Angle",
     "dlg.captcha.drag_hint": "You can also drag on the image to rotate",
     "dlg.captcha.need_one_point": "Click at least one position",
-
-    "dlg.net.title": "Network settings",
-    "dlg.net.route_heading": "Network route",
-    "dlg.net.mode_direct": "Direct (default; ignores system proxy and environment variables)",
-    "dlg.net.mode_system": "Follow system proxy (WinINET / PAC / WPAD)",
-    "dlg.net.mode_manual": "Manual proxy",
-    "dlg.net.proxy_url": "Proxy URL (manual, e.g. http://127.0.0.1:7890 or socks5://127.0.0.1:1080)",
-    "dlg.net.bypass": "Bypass list (semicolon separated, * wildcard; empty = no bypass)",
-    "dlg.net.username": "Username",
-    "dlg.net.password": "Password",
-    "dlg.net.auth_note": "Proxy username/password (optional, manual mode only; stored in plain text in config.json)",
 
     "dlg.reset.body": (
         "This deletes local credentials (state.json) and runtime files and resets "
@@ -230,15 +212,10 @@ MESSAGES: dict[str, str] = {
     "gui.log.pump_error": "[x] Internal pump error (recovered): {err}",
     "gui.log.pipe_session_start": "[+] Game pipe session detected — game running",
     "gui.log.pipe_session_end": "[*] Game pipe session ended",
-    "gui.log.route_resolve_err": "[!] Failed to resolve network route: {err}",
-    "gui.log.route_changed": "[*] Network route changed: {label} ({source})",
-    "gui.log.route_info": "[*] Network route: {source} → {detail}",
     "gui.log.dialog_open_err": "[!] Could not open dialog (another one may already be open): {err}",
     "gui.log.captcha_decode_err": "[x] Failed to decode captcha image: {err}",
     "gui.log.captcha_no_scene": "[x] Captcha scene image (m_url) missing, cannot show it",
     "gui.log.captcha_unknown_type": "[x] Unknown captcha type: {kind}",
-    "gui.log.manual_proxy_empty": "[!] Manual mode needs a proxy URL — falling back to direct",
-    "gui.log.net_saved": "[*] Network settings saved and applied",
     "gui.log.github_unconfigured": "[!] GitHub URL not configured — config.json → gui.github_url",
     "gui.log.github_open": "[*] Opening GitHub: {url}",
     "gui.log.task_busy": "[!] A task is already running, stop it first",
@@ -248,7 +225,6 @@ MESSAGES: dict[str, str] = {
     "gui.log.state_read_err": "[dbg]   failed to read state.json: {err}",
     "gui.log.precond_header": "[*] Precondition check:",
     "gui.log.precond_root_unset": "not set (collect offline info first)",
-    "gui.log.preflight": "[{mark}] Network preflight: {detail}",
     "gui.log.renew_no_creds": "[x] No local credentials — nothing to renew. Click \"QR login\" to log in first",
     "gui.log.renew_ok_saved": "[+] Silent renew succeeded (new credentials saved to state.json)",
     "gui.log.renew_expired": (
@@ -377,47 +353,12 @@ MESSAGES: dict[str, str] = {
     "cfg.not_found": "config.json not found: {path}",
     "cfg.read_err": "error reading config.json: {err!r}",
 
-    # ---------------- czn_lite.py: network routing ----------------
-    "net.winhttp_unavail": "winhttp unavailable",
-    "net.winhttp_open_err": "WinHttpOpen failed",
-    "net.no_autoproxy": "no automatic proxy configuration available",
-    "net.get_proxy_err": "WinHttpGetProxyForUrl failed (err={code})",
-    "net.eval_ok": "evaluated for URL",
-    "net.pac_wpad_direct": "PAC/WPAD says direct",
-    "net.eval_err": "evaluation error {err}",
-    "net.src.system": "system proxy",
-    "net.src.wininet": "system (WinINET)",
-    "net.src.pac": "system (PAC)",
-    "net.src.wpad": "system (WPAD)",
-    "net.src.override": "per-host override",
-    "net.src.manual": "manual proxy",
-    "net.src.default_direct": "default direct",
-    "net.dtl.sys_disabled": "system proxy reading disabled in config → direct",
-    "net.dtl.sys_unreadable": "cannot read system proxy config → direct",
-    "net.dtl.pac_failed": "PAC evaluation failed ({note}) → direct",
-    "net.dtl.pac_direct": "PAC says direct",
-    "net.dtl.wpad_direct": "WPAD says direct",
-    "net.dtl.sys_not_enabled": "system proxy not enabled → direct",
-    "net.dtl.sys_bypass": "matched system bypass list → direct",
-    "net.dtl.host_direct": "{host} → direct",
-    "net.dtl.manual_empty": "network.manual_url is empty → direct",
-    "net.dtl.manual_bypass": "matched manual_bypass → direct",
-    "net.dtl.sys_changed": "system proxy decision changed: {old} → {new}",
-    "net.preflight_ok": "preflight OK ({target}, {ms}ms)",
-    "net.preflight_err": "preflight failed ({target}): {err}",
-    "net.summary_err": "Network: resolve failed ({err})",
-    "net.summary_ok": "Network: {target} ({source})",
-
     # ---------------- czn_lite.py: session & feedback logs ----------------
     "report.session_header": "CZN Launcher Lite session log (redacted)\n",
     "report.session_meta": "started {time} | version {version} | redaction {redaction}\n",
     "report.unspecified": "(unspecified)",
     "report.redact_off": "off (plain text)",
     "report.redact_on": "on",
-    "report.disabled": "(disabled)",
-    "report.none": "(none)",
-    "report.read_failed": "(read failed)",
-    "report.not_set": "(not set)",
     "report.title": "CZN Launcher Lite feedback log",
     "report.generated_at": "Generated : {time}",
     "report.version": "Version   : {version}",
