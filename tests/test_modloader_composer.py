@@ -8,7 +8,15 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from modloader.composer import check_js_syntax, compose_speedmod_js, write_speedmod_js
+from unittest import mock
+
+from modloader.composer import (
+    check_js_syntax,
+    compose_speedmod_js,
+    validate_js_source,
+    write_loader_js,
+    write_speedmod_js,
+)
 from modloader.registry import ModDependencyError, discover_mods, resolve_enabled_mods
 
 RUNTIME_JS = Path(__file__).resolve().parent.parent / "modloader" / "runtime.js"
@@ -136,9 +144,25 @@ class TestModloaderComposer(unittest.TestCase):
         self.assertIn("convertT2S", composed)
         self.assertIn("applyClientOverrides", composed)
         self.assertLess(composed.index("MOD-BEGIN speedmod"), composed.index("MOD-BEGIN skinrender"))
+        ok_py, err_py = validate_js_source(composed)
+        self.assertTrue(ok_py, err_py)
         if shutil.which("node"):
             ok, err = check_js_syntax(composed)
             self.assertTrue(ok, err)
+
+    def test_pure_python_js_validator_and_no_node_subprocess(self):
+        self.assertTrue(validate_js_source("var r = /['\"({]/g; const s = `hi ${1 + (2)}`;")[0])
+        self.assertFalse(validate_js_source("   ")[0])
+        self.assertFalse(validate_js_source("var x = __SKIN_TABLE__;")[0])
+        self.assertFalse(validate_js_source("/* unclosed")[0])
+        self.assertFalse(validate_js_source("function f() { return (1; }")[0])
+
+        with tempfile.TemporaryDirectory() as tmp:
+            bin_dir = Path(tmp) / "bin"
+            with mock.patch("modloader.composer.subprocess.run") as m_run:
+                out = write_loader_js(bin_dir, "var ok = 1;\n", check_syntax=True)
+                self.assertTrue(out.is_file())
+                m_run.assert_not_called()
 
 
 if __name__ == "__main__":

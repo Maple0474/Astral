@@ -482,7 +482,11 @@ def launch_game(
         print(t("launch.shellexec_timeout", seconds=wait_seconds))
 
     listing = (
-        subprocess.run(["tasklist"], capture_output=True)
+        subprocess.run(
+            ["tasklist"],
+            capture_output=True,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
         .stdout.decode("utf-8", errors="replace")
         .lower()
     )
