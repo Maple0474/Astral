@@ -37,6 +37,7 @@ MESSAGES: dict[str, str] = {
     "nav.tray": "Tray",
     "nav.home": "Home",
     "nav.mods": "Mods",
+    "nav.logs": "Logs",
     "nav.settings": "Settings",
 
     # ---------------- Home account status / Mods / Settings ----------------
@@ -44,6 +45,16 @@ MESSAGES: dict[str, str] = {
     "home.account_logged_in": "Credentials saved: {nickname}",
     "home.account_not_logged_in": "Not logged in (use QR or Password login)",
     "home.account_guid": "GUID: {guid}",
+    "home.open_logs": "Open logs →",
+    "home.latest_log_empty": "Ready, waiting for action…",
+    "home.preview_video": "Play video",
+    "home.hero_tagline": "Lightweight launch · Dual-mode boot · Unified ModLoader",
+    "home.mode_badge": "{mode} · {mods} mods",
+    "home.mode_ucldr": "ucldr",
+    "home.mode_safecut": "Safecut Direct",
+    "home.quick_actions": "Quick actions",
+    "logs.title": "Runtime logs",
+    "logs.clear_btn": "Clear view",
 
     "mods.title": "Mods",
     "mods.patch_status_label": "Game EXE modification status",

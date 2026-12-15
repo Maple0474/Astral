@@ -108,13 +108,9 @@ class App:
             dialog_theme=ft.DialogTheme(bgcolor=C_PANEL),
         )
 
-        _LOG_CHROME_W, _LOG_CHROME_H = 435, 236
-        _VIDEO_RATIO = 16 / 9
-        _default_h = 720
-        _default_w = int(_LOG_CHROME_W + (_default_h - _LOG_CHROME_H) * _VIDEO_RATIO) + 2
-        p.window.width = _default_w
-        p.window.height = _default_h
-        p.window.min_width = 900
+        p.window.width = 1120
+        p.window.height = 680
+        p.window.min_width = 920
         p.window.min_height = 600
         p.window.prevent_close = True
         icon_path = paths.icon_file()
@@ -164,6 +160,7 @@ class App:
         for tab_id, key, icon in (
             ("home", "nav.home", ft.Icons.HOME_OUTLINED),
             ("mods", "nav.mods", ft.Icons.EXTENSION_OUTLINED),
+            ("logs", "nav.logs", ft.Icons.TERMINAL),
             ("settings", "nav.settings", ft.Icons.SETTINGS_OUTLINED),
         ):
             btn = ft.TextButton(
@@ -245,9 +242,9 @@ class App:
             reg_text=self._reg_text,
             on_export_click=self._export_log,
             log_msg=self.log_msg,
+            on_latest_line=lambda ln: self.home_view.update_latest_log(ln),
         )
         self.home_view = HomeView(
-            log_drawer=self.log_drawer,
             reg_text=self._reg_text,
             log_msg=self.log_msg,
             on_launch_click=self._on_launch_click,
@@ -258,11 +255,13 @@ class App:
             on_qrlogin_click=lambda e: self._run_task(self._task_qrlogin),
             on_pwdlogin_click=lambda e: self._run_task(self._task_pwdlogin),
             on_choose_path_click=self.choose_game_path,
+            on_open_logs_click=lambda e: self._switch_tab("logs"),
         )
         self.mods_view = ModsView(
             reg_text=self._reg_text,
             log_msg=self.log_msg,
             on_request_refresh=self._refresh_mods_status_async,
+            on_config_changed=lambda: self.home_view.refresh_launch_badge(),
         )
         self.settings_view = SettingsView(
             reg_text=self._reg_text,
@@ -284,6 +283,11 @@ class App:
             ),
             "mods": ft.Container(
                 content=self.mods_view.control,
+                expand=True,
+                visible=False,
+            ),
+            "logs": ft.Container(
+                content=self.log_drawer.control,
                 expand=True,
                 visible=False,
             ),
@@ -344,6 +348,8 @@ class App:
             btn.update()
         if tab_id == "mods":
             self._refresh_mods_status_async(force=False)
+        elif tab_id == "home":
+            self.home_view.refresh_launch_badge()
 
     def _switch_language(self, e=None) -> None:
         new = "zh" if i18n.is_en() else "en"
@@ -946,7 +952,7 @@ class App:
         self.page.run_thread(work)
 
     async def _on_launch_click(self, e=None) -> None:
-        self.page.run_task(self.log_drawer.play_launch_video)
+        self.page.run_task(self.home_view.play_launch_video)
         self._run_task(self._task_launch)
 
     def _on_page_resize(self, e) -> None:

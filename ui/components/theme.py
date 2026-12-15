@@ -4,18 +4,20 @@ from __future__ import annotations
 
 import io
 
-C_BG = "#0e1013"
-C_PANEL = "#16181d"
-C_PANEL_2 = "#1b1e25"
-C_LOG = "#0b0d10"
+C_BG = "#0b0e14"
+C_PANEL = "#131822"
+C_PANEL_2 = "#1a2130"
+C_LOG = "#090c11"
 C_FG = "#e6e8ee"
-C_DIM = "#8a8f9c"
+C_DIM = "#8d96a8"
 C_ACCENT = "#3b82f6"
+C_ACCENT_SOFT = "#172540"
+C_GLASS = "#cc10151f"
 C_OK = "#3fb950"
 C_ERR = "#f85149"
 C_WARN = "#d29922"
-C_BORDER = "#23262e"
-C_GAME = "#3a3a40"
+C_BORDER = "#242d3d"
+C_GAME = "#2a3140"
 
 TAG_RULES = [
     ("dbg", ("[dbg]",), "#7d8590"),

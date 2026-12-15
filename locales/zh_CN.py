@@ -25,6 +25,7 @@ MESSAGES: dict[str, str] = {
     "nav.tray": "托盘",
     "nav.home": "启动主页",
     "nav.mods": "模组",
+    "nav.logs": "日志",
     "nav.settings": "设置",
 
     # ---------------- 主页账号状态 / 模组页 / 设置页 ----------------
@@ -32,6 +33,16 @@ MESSAGES: dict[str, str] = {
     "home.account_logged_in": "已保存本地凭据：{nickname}",
     "home.account_not_logged_in": "未登录（请扫码登录或账密登录）",
     "home.account_guid": "GUID: {guid}",
+    "home.open_logs": "查看日志 →",
+    "home.latest_log_empty": "就绪，等待操作…",
+    "home.preview_video": "播放动画",
+    "home.hero_tagline": "轻量化启动 · 双模式引导 · 一体化模组管理",
+    "home.mode_badge": "{mode} · {mods} 个模组",
+    "home.mode_ucldr": "ucldr",
+    "home.mode_safecut": "Safecut 直启",
+    "home.quick_actions": "快捷操作",
+    "logs.title": "运行日志",
+    "logs.clear_btn": "清空显示",
 
     "mods.title": "模组管理",
     "mods.patch_status_label": "当前游戏 EXE 修改情况",
