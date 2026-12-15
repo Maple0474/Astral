@@ -36,6 +36,7 @@ MESSAGES: dict[str, str] = {
     "home.open_logs": "查看日志 →",
     "home.latest_log_empty": "就绪，等待操作…",
     "home.preview_video": "播放动画",
+    "home.stop_video": "停止动画",
     "home.hero_tagline": "轻量化启动 · 双模式引导 · 一体化模组管理",
     "home.mode_badge": "{mode} · {mods} 个模组",
     "home.mode_ucldr": "ucldr",

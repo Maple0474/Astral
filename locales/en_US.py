@@ -48,6 +48,7 @@ MESSAGES: dict[str, str] = {
     "home.open_logs": "Open logs →",
     "home.latest_log_empty": "Ready, waiting for action…",
     "home.preview_video": "Play video",
+    "home.stop_video": "Stop video",
     "home.hero_tagline": "Lightweight launch · Dual-mode boot · Unified ModLoader",
     "home.mode_badge": "{mode} · {mods} mods",
     "home.mode_ucldr": "ucldr",

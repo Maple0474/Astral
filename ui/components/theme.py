@@ -47,6 +47,7 @@ _STATUS_ACTIVE_KEYS = {
     "status.renewing",
     "status.requesting_qr",
     "status.waiting_qr",
+    "status.waiting_google",
     "status.logging_in_pwd",
     "status.waiting_captcha",
     "status.game_already_running",

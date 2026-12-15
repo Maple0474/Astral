@@ -46,6 +46,7 @@ class HomeView:
         on_collect_click: Callable,
         on_reset_click: Callable,
         on_qrlogin_click: Callable,
+        on_googlelogin_click: Callable,
         on_pwdlogin_click: Callable,
         on_choose_path_click: Callable,
         on_open_logs_click: Callable,
@@ -58,6 +59,7 @@ class HomeView:
         self._video_paths: list[str] = []
         self._video_token = 0
         self._launch_video_index = -1
+        self._video_playing = False
         self.task_buttons: list[ft.Control] = []
 
         # --- Top overlay status pills (Account + Game Path) ---
@@ -112,11 +114,13 @@ class HomeView:
             ),
         )
 
+        self._video_btn_icon = ft.Icon(ft.Icons.PLAY_CIRCLE_OUTLINE, size=15, color=C_FG)
+        self._video_btn_text = reg_text("home.preview_video", size=12, color=C_FG, no_wrap=True)
         btn_preview_video = ft.TextButton(
             content=ft.Row(
                 [
-                    ft.Icon(ft.Icons.PLAY_CIRCLE_OUTLINE, size=15, color=C_FG),
-                    reg_text("home.preview_video", size=12, color=C_FG, no_wrap=True),
+                    self._video_btn_icon,
+                    self._video_btn_text,
                 ],
                 spacing=5,
                 tight=True,
@@ -253,9 +257,17 @@ class HomeView:
             ),
         )
 
+        self._video_host = ft.Stack(
+            [],
+            expand=True,
+            fit=ft.StackFit.EXPAND,
+            clip_behavior=ft.ClipBehavior.HARD_EDGE,
+        )
+
         self._hero_stack = ft.Stack(
             [
                 hero_backdrop,
+                self._video_host,
                 ft.Container(
                     left=14,
                     right=14,
@@ -351,6 +363,7 @@ class HomeView:
                 ft.Row(
                     [
                         action_btn("btn.qr_login", on_qrlogin_click, ft.Icons.QR_CODE),
+                        action_btn("btn.google_login", on_googlelogin_click, ft.Icons.LOGIN),
                         action_btn("btn.pwd_login", on_pwdlogin_click, ft.Icons.PERSON),
                         action_btn("btn.renew", on_renew_click, ft.Icons.AUTORENEW),
                         self.btn_stop,
@@ -605,60 +618,89 @@ class HomeView:
         self._log_msg("gui.log.qr_unlink_err", path=p, err=last)
         return False
 
-    def _ensure_launch_video(self) -> None:
-        if self._video is not None:
-            return
-        self._video_paths = []
+    def _discover_videos(self) -> list[str]:
         vdir = paths.videos_dir()
+        found = []
         for name in ("launch1.mp4", "launch2.mp4"):
-            p = vdir / name
-            if p.exists():
-                self._video_paths.append("/videos/" + name)
-        if not self._video_paths:
+            if (vdir / name).exists():
+                found.append("/videos/" + name)
+        if not found:
             self._log_msg("gui.log.video_missing")
             raise RuntimeError(t("gui.log.no_video_assets"))
-        self._video = flet_video.Video(
-            playlist=[flet_video.VideoMedia(resource=self._video_paths[0])],
-            playlist_mode=flet_video.PlaylistMode.NONE,
-            autoplay=False,
-            muted=False,
-            controls=None,
-            fit=ft.BoxFit.CONTAIN,
-            fill_color=ft.Colors.BLACK,
-            visible=False,
-            expand=True,
+        return found
+
+    def _set_video_btn_state(self, playing: bool) -> None:
+        self._video_playing = playing
+        self._video_btn_icon.name = (
+            ft.Icons.STOP_CIRCLE_OUTLINED if playing else ft.Icons.PLAY_CIRCLE_OUTLINE
         )
-        # Insert right above hero_backdrop (index 1), below top overlay bar & floating QR
-        self._hero_stack.controls.insert(1, self._video)
-        self._hero_stack.update()
+        self._video_btn_text.value = t("home.stop_video" if playing else "home.preview_video")
+        if self._video_btn_text.page:
+            self._video_btn_icon.update()
+            self._video_btn_text.update()
 
     async def _video_call(self, name: str, *args):
+        if self._video is None:
+            return None
         result = getattr(self._video, name)(*args)
         if inspect.iscoroutine(result):
             return await result
         return result
 
+    async def stop_launch_video(self) -> None:
+        self._video_token += 1
+        vid = self._video
+        self._video = None
+        if vid is not None:
+            try:
+                res = vid.pause()
+                if inspect.iscoroutine(res):
+                    await res
+            except Exception:
+                pass
+        if self._video_host.controls:
+            self._video_host.controls.clear()
+            if self._video_host.page:
+                self._video_host.update()
+        self._set_video_btn_state(False)
+
     async def _on_preview_video_click(self, e=None) -> None:
-        await self.play_launch_video()
+        if self._video_playing:
+            await self.stop_launch_video()
+        else:
+            await self.play_launch_video()
 
     async def play_launch_video(self) -> None:
         try:
-            self._ensure_launch_video()
+            self._video_paths = self._discover_videos()
         except Exception as e:
             self._log_msg("gui.log.video_unavailable", err=e)
             return
-        self._video_token += 1
+
+        await self.stop_launch_video()
         token = self._video_token
         try:
             idx = (self._launch_video_index + 1) % len(self._video_paths)
             self._launch_video_index = idx
-            self._video.playlist = [
-                flet_video.VideoMedia(resource=self._video_paths[idx])
-            ]
-            self._video.visible = True
-            self._video.update()
+            video = flet_video.Video(
+                playlist=[flet_video.VideoMedia(resource=self._video_paths[idx])],
+                playlist_mode=flet_video.PlaylistMode.NONE,
+                autoplay=True,
+                muted=False,
+                controls=None,
+                fit=ft.BoxFit.COVER,
+                fill_color=ft.Colors.TRANSPARENT,
+                expand=True,
+            )
+            self._video = video
+            self._video_host.controls = [video]
+            self._video_host.update()
+            self._set_video_btn_state(True)
+
             duration_s = 8.0
             for _tick in range(50):
+                if token != self._video_token:
+                    return
                 try:
                     d = await self._video_call("get_duration")
                     secs = int(getattr(d, "in_seconds", 0) or 0)
@@ -668,11 +710,9 @@ class HomeView:
                     duration_s = float(secs)
                     break
                 await asyncio.sleep(0.1)
-            await self._video_call("play")
             await asyncio.sleep(min(duration_s + 0.6, 15.0))
             if token == self._video_token:
-                await self._video_call("pause")
-                self._video.visible = False
-                self._video.update()
+                await self.stop_launch_video()
         except Exception as e:
             self._log_msg("gui.log.video_play_err", err=e)
+            await self.stop_launch_video()

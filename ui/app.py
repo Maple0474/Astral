@@ -253,6 +253,7 @@ class App:
             on_collect_click=lambda e: self._run_task(self._task_collect),
             on_reset_click=self._confirm_reset,
             on_qrlogin_click=lambda e: self._run_task(self._task_qrlogin),
+            on_googlelogin_click=lambda e: self._run_task(self._task_google_login),
             on_pwdlogin_click=lambda e: self._run_task(self._task_pwdlogin),
             on_choose_path_click=self.choose_game_path,
             on_open_logs_click=lambda e: self._switch_tab("logs"),
@@ -346,6 +347,8 @@ class App:
             btn.style.color = C_FG if tid == tab_id else C_DIM
             btn.style.bgcolor = C_PANEL_2 if tid == tab_id else None
             btn.update()
+        if tab_id != "home":
+            self.page.run_task(self.home_view.stop_launch_video)
         if tab_id == "mods":
             self._refresh_mods_status_async(force=False)
         elif tab_id == "home":
@@ -681,6 +684,26 @@ class App:
             nickname=auth.nickname,
         )
         self.set_status("status.logged_in_qr")
+
+    def _task_google_login(self) -> None:
+        events.set_stage("stage.google_login")
+        self.log_msg("gui.log.google_intro")
+        self.set_status("status.waiting_google")
+        auth = auth_mod.StoveAuth()
+        res = auth.signin_google(cancel_event=self._cancel, log_cb=self.log_line)
+        if self._cancel.is_set() or res is None:
+            self.log_msg("gui.log.google_cancelled")
+            self.set_status("status.cancelled")
+            return
+        auth.save()
+        self.q.put(("account", None))
+        self.log_msg(
+            "gui.log.google_ok",
+            member_no=auth.member_no,
+            guid=auth.guid,
+            nickname=auth.nickname,
+        )
+        self.set_status("status.logged_in_google")
 
     def _credentials_sync(self):
         return self.page.run_task(dialogs.ui_credentials, self.page, self.log_msg).result()
