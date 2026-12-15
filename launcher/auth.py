@@ -2,14 +2,19 @@
 """STOVE authentication: QR login, password login, silent token renewal, and state persistence."""
 from __future__ import annotations
 
+import http.server
 import json
 import os
 import re
 import secrets
+import socketserver
+import threading
 import time
 import uuid
+import webbrowser
 import winreg
 from pathlib import Path
+from urllib.parse import parse_qs, urlparse
 
 from Crypto.Cipher import AES
 from curl_cffi import CurlHttpVersion, requests
@@ -361,6 +366,158 @@ class StoveAuth:
     def signin_qr(self, qr_session):
         events.set_stage("stage.qr_login")
         return self._signin("QR", {"qr_login_session": qr_session})
+
+    def signin_google(
+        self,
+        timeout_sec: int = 300,
+        cancel_event: threading.Event | None = None,
+        log_cb=None,
+    ):
+        """Google OAuth browser login via STOVE /sim/oauth/code -> /sl/check -> GP signin."""
+        events.set_stage("stage.google_login")
+        api = get_api()
+        api_base = get_api_base()
+        client_id = get_client_id()
+        hit_event = threading.Event()
+
+        class _DoneHandler(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                hit_event.set()
+                body = (
+                    "<!doctype html><html lang='zh-CN'><head><meta charset='utf-8'>"
+                    "<title>Login Complete</title></head>"
+                    "<body style='font-family:system-ui,sans-serif;background:#0b0e14;"
+                    "color:#e6e8ee;display:flex;align-items:center;justify-content:center;"
+                    "height:100vh;margin:0'><div style='text-align:center'>"
+                    "<h2>Google 授权已完成 / Authorization Complete</h2>"
+                    "<p>正在获取 STOVE 会话，你可以关闭此标签页。</p>"
+                    "</div></body></html>"
+                ).encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "text/html; charset=utf-8")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def log_message(self, format, *args):
+                return
+
+        class _ReusableTCPServer(socketserver.TCPServer):
+            allow_reuse_address = True
+
+        def _cancelled() -> bool:
+            return cancel_event is not None and cancel_event.is_set()
+
+        httpd = _ReusableTCPServer(("127.0.0.1", 0), _DoneHandler)
+        port = httpd.server_address[1]
+        srv_thread = threading.Thread(target=httpd.serve_forever, daemon=True)
+        srv_thread.start()
+        try:
+            if _cancelled():
+                return None
+            sim_headers = {
+                "Content-Type": "application/json",
+                "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
+                "Origin": "https://accounts.onstove.com",
+                "Referer": "https://accounts.onstove.com/",
+            }
+            code_payload = {
+                "client_id": client_id,
+                "sns_type": "google",
+                "callback_url": api + "/sim/oauth/callback",
+                "redirect_url": f"http://127.0.0.1:{port}/done",
+                "inflow_path": "LAUNCHER",
+                "sign_type": "sl",
+                "forever": True,
+                "game_no": 0,
+            }
+            r = self.s.post(
+                api + "/sim/oauth/code",
+                json=code_payload,
+                headers=sim_headers,
+                timeout=15,
+            )
+            data = self._parse(r, "oauth_code")
+            if data.get("code") not in (0, None):
+                raise RuntimeError(
+                    f"[oauth_code] code={data.get('code')} msg={data.get('message')}"
+                )
+            val = data.get("value") or {}
+            popup_url = str(val.get("popup_url") or "")
+            state = str(
+                val.get("state")
+                or parse_qs(urlparse(popup_url).query).get("state", [""])[0]
+            )
+            if not popup_url or not state:
+                raise RuntimeError("[oauth_code] missing popup_url or state")
+
+            if log_cb:
+                log_cb(t("gui.log.google_open_browser", url=popup_url))
+            webbrowser.open(popup_url, new=1, autoraise=True)
+
+            deadline = time.time() + timeout_sec
+            sns_access_token = ""
+            check_url = f"{api}/sim/oauth/sl/check/{state}"
+            while time.time() < deadline:
+                if _cancelled():
+                    return None
+                rc = self.s.get(check_url, headers=sim_headers, timeout=15)
+                cdata = self._parse(rc, "oauth_sl_check")
+                ccode = cdata.get("code")
+                if ccode in (0, None):
+                    cval = cdata.get("value") or {}
+                    sns_access_token = str(cval.get("sns_access_token") or "")
+                    if sns_access_token:
+                        break
+                elif ccode == 91032:
+                    pass
+                else:
+                    raise RuntimeError(
+                        f"[oauth_sl_check] code={ccode} msg={cdata.get('message')}"
+                    )
+
+                wait_until = min(deadline, time.time() + 1.2)
+                while time.time() < wait_until:
+                    if _cancelled():
+                        return None
+                    if hit_event.wait(0.2):
+                        hit_event.clear()
+                        break
+
+            if _cancelled():
+                return None
+            if not sns_access_token:
+                raise TimeoutError(f"Google OAuth timed out ({timeout_sec}s)")
+
+            signin_body = {
+                "client_id": client_id,
+                "service_id": "Launcher",
+                "provider_cd": "GP",
+                "provider_data": {"token": sns_access_token},
+                "inflow_path": "LAUNCHER",
+                "game_no": 0,
+                "gds_info": self.gds,
+            }
+            rs = self.s.post(
+                api_base + "/sign/v2.1/pc/signin",
+                json=signin_body,
+                headers=self._official_headers(),
+                timeout=20,
+            )
+            sdata = self._parse(rs, "signin_gp")
+            if sdata.get("code") not in (0, None):
+                raise RuntimeError(
+                    f"[signin_gp] code={sdata.get('code')} msg={sdata.get('message')}"
+                )
+            self.signin_provider_cd = "GP"
+            self._apply_launcher(sdata)
+            return sdata
+        finally:
+            try:
+                httpd.shutdown()
+                httpd.server_close()
+            except Exception:
+                pass
 
     def signin_password(self, user_id, password, captcha_token=None):
         events.set_stage("stage.pwd_login")
