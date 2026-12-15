@@ -172,6 +172,55 @@ class TestModloaderPipeline(unittest.TestCase):
             finally:
                 config._DEFAULT_STORE = orig_store
 
+    def test_detect_status_and_patch_detail(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            game_root = root / "Game"
+            bin_dir = game_root / "bin"
+            bin_dir.mkdir(parents=True)
+            exe_path = bin_dir / "ssr-stove-shield.exe"
+            orig_bytes = b"MZ" + b"VANILLA_BODY" * 20
+            cur_bytes = orig_bytes[:20] + b"MODIFIED" + orig_bytes[28:]
+            exe_path.write_bytes(cur_bytes)
+
+            backups = root / "backups"
+            backups.mkdir()
+            (backups / "ssr-stove-shield.exe.orig").write_bytes(orig_bytes)
+            (bin_dir / "modloader.js").write_text("// ok", encoding="utf-8")
+
+            mods_dir = root / "mods"
+            m = mods_dir / "demo"
+            m.mkdir(parents=True)
+            (m / "entry.js").write_text("var a = 1;", encoding="utf-8")
+            (m / "mod.json").write_text(
+                json.dumps({"id": "demo", "order": 10, "entry": "entry.js"}),
+                encoding="utf-8",
+            )
+
+            cfg_path = root / "config.json"
+            cfg_path.write_text(json.dumps({"modloader": {"enabled": True, "use_ucldr": False, "safecut_tier": 4}}), encoding="utf-8")
+            orig_store = config._DEFAULT_STORE
+            test_store = config.ConfigStore(cfg_path)
+            test_store.load()
+            config._DEFAULT_STORE = test_store
+            try:
+                with mock.patch.object(paths, "backups_dir", return_value=backups), \
+                     mock.patch.object(paths, "mods_dir", return_value=mods_dir), \
+                     mock.patch.object(pe_pipeline.toolkit_patch, "detect_js_hook", return_value="modloader.js"), \
+                     mock.patch.object(pe_pipeline.safecut_patch, "is_safecut_applied", return_value=True):
+                    detail = modloader.get_patch_detail(str(game_root), str(exe_path))
+                    self.assertEqual(detail["status"], "modloader+safecut")
+                    self.assertEqual(detail["js_hook"], "modloader.js")
+                    self.assertTrue(detail["has_safecut"])
+                    self.assertTrue(detail["has_backup"])
+                    self.assertEqual(detail["diff_bytes"], 8)
+                    self.assertTrue(detail["loader_script_exists"])
+                    self.assertEqual(detail["loader_script_size"], 5)
+                    self.assertEqual(detail["next_launch_plan"], "modloader+safecut")
+                    self.assertEqual(detail["enabled_mod_count"], 1)
+            finally:
+                config._DEFAULT_STORE = orig_store
+
 
 if __name__ == "__main__":
     unittest.main()

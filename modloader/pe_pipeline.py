@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Callable
 
 from core import paths
-from modloader import safecut_patch, toolkit_patch
+from modloader import pe_utils, safecut_patch, toolkit_patch
 
 
 class PEPipelineError(RuntimeError):
@@ -115,41 +115,91 @@ def _sync_vanilla_backup(
     )
 
 
+def _section_diff_summary(
+    cur_bytes: bytes,
+    orig_bytes: bytes | None,
+    has_hook: bool,
+    has_sc: bool,
+) -> tuple[bool | None, bool | None, int | None]:
+    if orig_bytes is None or len(orig_bytes) != len(cur_bytes):
+        return (has_hook if has_hook else None, has_sc if has_sc else None, None)
+    if cur_bytes == orig_bytes:
+        return False, False, 0
+    diff_bytes = sum(e - s for s, e in pe_utils.diff_ranges(cur_bytes, orig_bytes))
+    rsrc_mod: bool | None = has_hook
+    text_mod: bool | None = has_sc
+    try:
+        pe_cur = pe_utils.PE(cur_bytes)
+        pe_orig = pe_utils.PE(orig_bytes)
+        for sec_name in (".rsrc", ".text"):
+            s_cur = next((x for x in pe_cur.sections if x["n"] == sec_name), None)
+            s_orig = next((x for x in pe_orig.sections if x["n"] == sec_name), None)
+            if s_cur and s_orig and s_cur["rp"] == s_orig["rp"] and s_cur["rs"] == s_orig["rs"]:
+                changed = (
+                    cur_bytes[s_cur["rp"] : s_cur["rp"] + s_cur["rs"]]
+                    != orig_bytes[s_orig["rp"] : s_orig["rp"] + s_orig["rs"]]
+                )
+                if sec_name == ".rsrc":
+                    rsrc_mod = changed
+                else:
+                    text_mod = changed
+    except pe_utils.PEError:
+        pass
+    return rsrc_mod, text_mod, diff_bytes
+
+
 def detect_status(install_root: str, game_exe_path: str | None = None) -> dict:
     """Inspect current game executable patch status without modifying any files."""
+    exe_name = Path(game_exe_path).name if game_exe_path else "ssr-stove-shield.exe"
+    empty = {
+        "status": "missing",
+        "exe_exists": False,
+        "exe_name": exe_name,
+        "exe_size": 0,
+        "exe_sha256": "",
+        "js_hook": "none",
+        "has_toolkit": False,
+        "has_legacy_hook": False,
+        "has_safecut": False,
+        "has_backup": False,
+        "backup_sha256": "",
+        "rsrc_modified": None,
+        "text_modified": None,
+        "diff_bytes": None,
+        "loader_script_exists": False,
+        "loader_script_size": 0,
+    }
     if not install_root and not game_exe_path:
-        return {
-            "status": "missing",
-            "exe_exists": False,
-            "has_toolkit": False,
-            "has_safecut": False,
-            "has_backup": False,
-        }
+        return empty
     exe_path = Path(game_exe_path) if game_exe_path else (Path(install_root) / "bin" / "ssr-stove-shield.exe")
     if not exe_path.is_file():
-        return {
-            "status": "missing",
-            "exe_exists": False,
-            "has_toolkit": False,
-            "has_safecut": False,
-            "has_backup": False,
-        }
+        return empty
 
     cur_bytes = exe_path.read_bytes()
+    cur_sha = _sha256(cur_bytes)
     orig_file, _ = _backup_paths(exe_path.name)
     bin_orig = exe_path.parent / f"{exe_path.name}.orig"
     orig_bytes = None
+    orig_sha = ""
     if orig_file.is_file():
         orig_bytes = orig_file.read_bytes()
+        orig_sha = _sha256(orig_bytes)
     elif bin_orig.is_file():
         orig_bytes = bin_orig.read_bytes()
+        orig_sha = _sha256(orig_bytes)
 
-    has_tk = toolkit_patch.has_toolkit_hook(cur_bytes)
+    js_hook = toolkit_patch.detect_js_hook(cur_bytes)
+    has_tk = js_hook == "modloader.js"
+    has_legacy = js_hook == "speedmod.js"
     has_sc = safecut_patch.is_safecut_applied(cur_bytes, orig_bytes)
     if has_tk and has_sc:
-        status = "toolkit+safecut"
+        status = "modloader+safecut"
+    elif has_legacy and has_sc:
+        status = "legacy_toolkit+safecut"
     elif has_tk:
-        status = "toolkit"
+        status = "modloader"
+    elif has_legacy:
+        status = "legacy_toolkit"
     elif has_sc:
         status = "safecut"
     elif _is_clean_vanilla(cur_bytes):
@@ -157,12 +207,30 @@ def detect_status(install_root: str, game_exe_path: str | None = None) -> dict:
     else:
         status = "unknown"
 
+    rsrc_mod, text_mod, diff_bytes = _section_diff_summary(
+        cur_bytes, orig_bytes, has_tk or has_legacy, has_sc
+    )
+    loader_script = exe_path.parent / "modloader.js"
+    loader_exists = loader_script.is_file()
+    loader_size = loader_script.stat().st_size if loader_exists else 0
+
     return {
         "status": status,
         "exe_exists": True,
+        "exe_name": exe_path.name,
+        "exe_size": len(cur_bytes),
+        "exe_sha256": cur_sha,
+        "js_hook": js_hook,
         "has_toolkit": has_tk,
+        "has_legacy_hook": has_legacy,
         "has_safecut": has_sc,
         "has_backup": orig_bytes is not None,
+        "backup_sha256": orig_sha,
+        "rsrc_modified": rsrc_mod,
+        "text_modified": text_mod,
+        "diff_bytes": diff_bytes,
+        "loader_script_exists": loader_exists,
+        "loader_script_size": loader_size,
     }
 
 

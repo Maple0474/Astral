@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Mods management view: exe patch status bar, ucldr toggle, public mods/ dir, and mod cards."""
+"""Mods management view: detailed exe modification card, ucldr toggle, public mods/ dir, and mod cards."""
 from __future__ import annotations
 
 import os
@@ -14,6 +14,14 @@ from launcher import game
 from modloader.models import ModManifest
 from ui.components.mod_card import ModCard
 from ui.components.theme import C_BORDER, C_DIM, C_FG, C_OK, C_PANEL, C_PANEL_2, C_WARN
+
+
+def _fmt_size(num_bytes: int) -> str:
+    if num_bytes >= 1024 * 1024:
+        return f"{num_bytes / (1024 * 1024):.2f} MB"
+    if num_bytes >= 1024:
+        return f"{num_bytes / 1024:.1f} KB"
+    return f"{num_bytes} B"
 
 
 class ModsView:
@@ -31,10 +39,15 @@ class ModsView:
         self._patch_badge_dot = ft.Container(
             width=8, height=8, border_radius=4, bgcolor=C_WARN
         )
-        self._patch_status_text = ft.Text("", size=12.5, color=C_FG)
+        self._patch_status_text = ft.Text("", size=12.5, weight=ft.FontWeight.BOLD, color=C_FG)
         self._patch_hint_text = ft.Text(
-            t("mods.patch_status_coming_soon"), size=12, color=C_DIM
+            t("mods.patch_status_coming_soon"), size=11.5, color=C_DIM
         )
+        self._detail_file_text = ft.Text("", size=11.5, color=C_DIM)
+        self._detail_hook_text = ft.Text("", size=11.5, color=C_DIM)
+        self._detail_safecut_text = ft.Text("", size=11.5, color=C_DIM)
+        self._detail_backup_text = ft.Text("", size=11.5, color=C_DIM)
+        self._detail_plan_text = ft.Text("", size=11.5, color=C_FG)
 
         btn_refresh = ft.FilledTonalButton(
             content=ft.Row(
@@ -74,39 +87,60 @@ class ModsView:
             on_click=self._open_mods_dir,
         )
 
+        patch_header = ft.Row(
+            [
+                ft.Column(
+                    [
+                        ft.Row(
+                            [
+                                reg_text(
+                                    "mods.patch_status_label",
+                                    size=13,
+                                    weight=ft.FontWeight.BOLD,
+                                    color=C_FG,
+                                ),
+                                self._patch_badge_dot,
+                                self._patch_status_text,
+                            ],
+                            spacing=8,
+                            vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                        ),
+                        self._patch_hint_text,
+                    ],
+                    spacing=3,
+                    expand=True,
+                ),
+                btn_refresh,
+                btn_open_dir,
+            ],
+            spacing=10,
+            vertical_alignment=ft.CrossAxisAlignment.CENTER,
+        )
+
+        exe_detail_box = ft.Container(
+            padding=ft.Padding.symmetric(horizontal=10, vertical=8),
+            bgcolor=C_PANEL_2,
+            border_radius=8,
+            content=ft.Column(
+                [
+                    self._detail_file_text,
+                    self._detail_hook_text,
+                    self._detail_safecut_text,
+                    self._detail_backup_text,
+                    self._detail_plan_text,
+                ],
+                spacing=3,
+            ),
+        )
+
         patch_bar = ft.Container(
             padding=ft.Padding.symmetric(horizontal=16, vertical=12),
             bgcolor=C_PANEL,
             border_radius=10,
             border=ft.Border.all(1, C_BORDER),
-            content=ft.Row(
-                [
-                    ft.Column(
-                        [
-                            ft.Row(
-                                [
-                                    reg_text(
-                                        "mods.patch_status_label",
-                                        size=13,
-                                        weight=ft.FontWeight.BOLD,
-                                        color=C_FG,
-                                    ),
-                                    self._patch_badge_dot,
-                                    self._patch_status_text,
-                                ],
-                                spacing=8,
-                                vertical_alignment=ft.CrossAxisAlignment.CENTER,
-                            ),
-                            self._patch_hint_text,
-                        ],
-                        spacing=4,
-                        expand=True,
-                    ),
-                    btn_refresh,
-                    btn_open_dir,
-                ],
+            content=ft.Column(
+                [patch_header, exe_detail_box],
                 spacing=10,
-                vertical_alignment=ft.CrossAxisAlignment.CENTER,
             ),
         )
 
@@ -260,14 +294,17 @@ class ModsView:
             self._mods_list.update()
 
     def refresh_patch_status(self, do_update: bool = True) -> None:
-        status = modloader.get_patch_status(
+        detail = modloader.get_patch_detail(
             game.get_install_root(), game.get_game_exe_path()
         )
+        status = detail["status"]
         status_map = {
             "vanilla": ("mods.patch_status_vanilla", C_DIM),
-            "toolkit": ("mods.patch_status_toolkit", C_OK),
+            "modloader": ("mods.patch_status_modloader", C_OK),
+            "legacy_toolkit": ("mods.patch_status_legacy_toolkit", C_WARN),
             "safecut": ("mods.patch_status_safecut", C_OK),
-            "toolkit+safecut": ("mods.patch_status_toolkit_safecut", C_OK),
+            "modloader+safecut": ("mods.patch_status_modloader_safecut", C_OK),
+            "legacy_toolkit+safecut": ("mods.patch_status_legacy_toolkit_safecut", C_WARN),
             "missing": ("mods.patch_status_missing", C_WARN),
             "unknown": ("mods.patch_status_unknown", C_WARN),
         }
@@ -275,9 +312,79 @@ class ModsView:
         self._patch_badge_dot.bgcolor = dot_col
         self._patch_status_text.value = t(key)
         self._patch_hint_text.value = t("mods.patch_status_coming_soon")
-        self._master_switch.value = modloader.get_master_enabled()
-        self._ucldr_switch.value = modloader.get_use_ucldr()
+        self._master_switch.value = bool(detail.get("master_enabled", True))
+        self._ucldr_switch.value = bool(detail.get("use_ucldr", False))
         self._ucldr_hint_text.value = self._ucldr_hint_value()
+
+        if detail.get("exe_exists"):
+            self._detail_file_text.visible = True
+            self._detail_hook_text.visible = True
+            self._detail_safecut_text.visible = True
+            self._detail_backup_text.visible = True
+            self._detail_file_text.value = t(
+                "mods.exe_detail_file",
+                name=detail.get("exe_name", "ssr-stove-shield.exe"),
+                size=_fmt_size(int(detail.get("exe_size") or 0)),
+                sha=str(detail.get("exe_sha256") or "")[:12],
+            )
+            hook_map = {
+                "modloader.js": t("mods.hook_modloader"),
+                "speedmod.js": t("mods.hook_legacy"),
+                "none": t("mods.hook_none"),
+            }
+            script_desc = (
+                t("mods.script_present", size=_fmt_size(int(detail.get("loader_script_size") or 0)))
+                if detail.get("loader_script_exists")
+                else t("mods.script_missing")
+            )
+            self._detail_hook_text.value = t(
+                "mods.exe_detail_hook",
+                hook=hook_map.get(detail.get("js_hook", "none"), t("mods.hook_none")),
+                script=script_desc,
+            )
+            self._detail_safecut_text.value = t(
+                "mods.exe_detail_safecut",
+                state=t("mods.safecut_on") if detail.get("has_safecut") else t("mods.safecut_off"),
+            )
+            backup_desc = (
+                t("mods.backup_ready", sha=str(detail.get("backup_sha256") or "")[:12])
+                if detail.get("has_backup")
+                else t("mods.backup_none")
+            )
+            diff_val = detail.get("diff_bytes")
+            if diff_val is None:
+                diff_desc = t("mods.diff_unknown")
+            elif diff_val == 0:
+                diff_desc = t("mods.diff_none")
+            else:
+                secs = []
+                if detail.get("rsrc_modified"):
+                    secs.append(".rsrc")
+                if detail.get("text_modified"):
+                    secs.append(".text")
+                sec_str = f" ({'+'.join(secs)})" if secs else ""
+                diff_desc = t("mods.diff_bytes", bytes=format(diff_val, ","), sections=sec_str)
+            self._detail_backup_text.value = t(
+                "mods.exe_detail_backup", backup=backup_desc, diff=diff_desc
+            )
+        else:
+            self._detail_file_text.visible = False
+            self._detail_hook_text.visible = False
+            self._detail_safecut_text.visible = False
+            self._detail_backup_text.visible = False
+
+        plan = detail.get("next_launch_plan", "safecut")
+        plan_count = int(detail.get("enabled_mod_count") or 0)
+        plan_tier = int(detail.get("safecut_tier") or 4)
+        plan_text_map = {
+            "vanilla": t("mods.plan_vanilla"),
+            "modloader": t("mods.plan_modloader", count=plan_count),
+            "safecut": t("mods.plan_safecut", tier=plan_tier),
+            "modloader+safecut": t("mods.plan_modloader_safecut", tier=plan_tier, count=plan_count),
+        }
+        self._detail_plan_text.value = t(
+            "mods.exe_detail_plan", plan=plan_text_map.get(plan, plan)
+        )
 
         if do_update and self._patch_status_text.page:
             self._patch_badge_dot.update()
@@ -286,6 +393,11 @@ class ModsView:
             self._master_switch.update()
             self._ucldr_switch.update()
             self._ucldr_hint_text.update()
+            self._detail_file_text.update()
+            self._detail_hook_text.update()
+            self._detail_safecut_text.update()
+            self._detail_backup_text.update()
+            self._detail_plan_text.update()
 
     def refresh_i18n(self) -> None:
         self.refresh_patch_status(do_update=False)
@@ -299,18 +411,18 @@ class ModsView:
     def _on_master_toggle(self, e) -> None:
         val = bool(e.control.value)
         modloader.set_master_enabled(val)
+        self.refresh_patch_status(do_update=True)
         self._log_msg("mods.master_log", state=lazy("word.enabled" if val else "word.disabled"))
 
     def _on_ucldr_toggle(self, e) -> None:
         val = bool(e.control.value)
         modloader.set_use_ucldr(val)
-        self._ucldr_hint_text.value = self._ucldr_hint_value()
-        if self._ucldr_hint_text.page:
-            self._ucldr_hint_text.update()
+        self.refresh_patch_status(do_update=True)
         self._log_msg("mods.ucldr_log", state=lazy("word.enabled" if val else "word.disabled"))
 
     def _on_mod_toggle(self, mod_id: str, enabled: bool) -> None:
         modloader.set_mod_enabled(mod_id, enabled)
+        self.refresh_patch_status(do_update=True)
         self._log_msg(
             "mods.toggle_log",
             mod_id=mod_id,

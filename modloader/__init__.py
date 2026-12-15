@@ -16,12 +16,30 @@ def is_available() -> bool:
 
 
 def get_patch_status(install_root: str, game_exe_path: str | None = None) -> str:
-    """Return current executable patch status ('vanilla'|'toolkit'|'safecut'|'toolkit+safecut'|'missing'|'unknown')."""
+    """Return current executable patch status ('vanilla'|'modloader'|'legacy_toolkit'|'safecut'|'modloader+safecut'|'legacy_toolkit+safecut'|'missing'|'unknown')."""
     return pe_pipeline.detect_status(install_root, game_exe_path)["status"]
 
 
 def get_patch_detail(install_root: str, game_exe_path: str | None = None) -> dict[str, Any]:
-    return pe_pipeline.detect_status(install_root, game_exe_path)
+    detail = pe_pipeline.detect_status(install_root, game_exe_path)
+    master_on = get_master_enabled()
+    ucldr_on = get_use_ucldr()
+    mod_states = config.get("modloader", "mods", default={}) or {}
+    enabled_count = 0
+    if master_on:
+        all_mods = registry.discover_mods(paths.mods_dir())
+        enabled_count = sum(1 for m in all_mods if registry.is_mod_enabled(m, mod_states))
+    need_js = enabled_count > 0
+    if ucldr_on:
+        plan = "modloader" if need_js else "vanilla"
+    else:
+        plan = "modloader+safecut" if need_js else "safecut"
+    detail["master_enabled"] = master_on
+    detail["use_ucldr"] = ucldr_on
+    detail["safecut_tier"] = get_safecut_tier()
+    detail["enabled_mod_count"] = enabled_count
+    detail["next_launch_plan"] = plan
+    return detail
 
 
 def list_mods(mods_root: Path | None = None) -> list[ModManifest]:
