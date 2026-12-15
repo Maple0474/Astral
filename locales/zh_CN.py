@@ -19,7 +19,7 @@ DEFAULT_HELP = (
 MESSAGES: dict[str, str] = {
     # ---------------- 应用标题 / 顶栏 ----------------
     "app.brand_name": "织梦",
-    "app.window_title": "织梦",
+    "app.window_title": "织梦 · Astral",
     "app.subtitle": "轻量化启动与模组加载器",
     "nav.help": "使用说明",
     "nav.lang_tooltip": "切换界面语言 / Switch language",

@@ -1180,7 +1180,7 @@ class App:
                 return
         self.page.window.visible = False
         self.page.update()
-        self._tray.set_tip("CZN Launcher Lite —— %s" % self.status_text.value)
+        self._tray.set_tip("%s — %s" % (t("app.brand_name"), self.status_text.value))
         self.log_msg("gui.log.hidden_to_tray")
 
     async def _really_close(self) -> None:

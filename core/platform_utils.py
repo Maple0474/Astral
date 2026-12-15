@@ -385,8 +385,8 @@ def desktop_entry(wm_class: str, icon: Path) -> str:
     return (
         "[Desktop Entry]\n"
         "Type=Application\n"
-        "Name=CZN Launcher Lite\n"
-        "Comment=Window icon for CZN Launcher Lite (created by linux_desktop_icon.py)\n"
+        "Name=Astral\n"
+        "Comment=Window icon for Astral (created by linux_desktop_icon.py)\n"
         f"Icon={icon}\n"
         "Exec=lutris\n"
         f"StartupWMClass={wm_class}\n"
