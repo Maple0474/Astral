@@ -60,8 +60,8 @@ if errorlevel 1 (
 )
 
 echo [3/4] building (this takes 1-3 minutes)...
-set ARGS=--noconfirm --clean --windowed --name czn-lite-flet --icon assets\icon.ico --collect-all flet --collect-all flet_desktop --collect-all flet_video --collect-all curl_cffi --exclude-module numpy --exclude-module customtkinter --add-data "vendor\flet-windows.zip;flet_desktop/app"
-py -m PyInstaller %ARGS% gui_flet.py
+set ARGS=--noconfirm --clean --windowed --name czn-lite-flet --icon assets\icon.ico --collect-all flet --collect-all flet_desktop --collect-all flet_video --collect-all curl_cffi --exclude-module numpy --exclude-module customtkinter --add-data "vendor\flet-windows.zip;flet_desktop/app" --add-data "mods;mods"
+py -m PyInstaller %ARGS% main.py
 if errorlevel 1 (
     echo [x] build failed
     pause
@@ -81,7 +81,7 @@ if errorlevel 1 (
     pause
     exit /b 1
 )
-copy /y linux_desktop_icon.py dist\czn-lite-flet\ >nul
+copy /y core\platform_utils.py dist\czn-lite-flet\linux_desktop_icon.py >nul
 if exist assets\fonts (
     mkdir dist\czn-lite-flet\assets\fonts >nul 2>nul
     copy /y assets\fonts\*.* dist\czn-lite-flet\assets\fonts\ >nul
