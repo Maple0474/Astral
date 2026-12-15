@@ -30,6 +30,8 @@ from ui.components.theme import (
     C_FG,
     C_PANEL,
     C_PANEL_2,
+    TAG_COLOR,
+    pick_tag,
     status_color_for_key,
 )
 from ui.views.home_view import HomeView
@@ -185,15 +187,15 @@ class App:
                 [
                     ft.Column(
                         [
-                            ft.Text(
-                                "CZN Launcher Lite",
-                                size=22,
+                            self._reg_text(
+                                "app.brand_name",
+                                size=20,
                                 weight=ft.FontWeight.BOLD,
                                 color=C_FG,
                                 no_wrap=True,
                             ),
                             self._reg_text(
-                                "app.subtitle", size=12, color=C_DIM, no_wrap=True
+                                "app.subtitle", size=11.5, color=C_DIM, no_wrap=True
                             ),
                         ],
                         spacing=0,
@@ -242,7 +244,7 @@ class App:
             reg_text=self._reg_text,
             on_export_click=self._export_log,
             log_msg=self.log_msg,
-            on_latest_line=lambda ln: self.home_view.update_latest_log(ln),
+            on_latest_line=self._update_latest_log,
         )
         self.home_view = HomeView(
             reg_text=self._reg_text,
@@ -256,7 +258,6 @@ class App:
             on_googlelogin_click=lambda e: self._run_task(self._task_google_login),
             on_pwdlogin_click=lambda e: self._run_task(self._task_pwdlogin),
             on_choose_path_click=self.choose_game_path,
-            on_open_logs_click=lambda e: self._switch_tab("logs"),
         )
         self.mods_view = ModsView(
             reg_text=self._reg_text,
@@ -310,21 +311,44 @@ class App:
         )
         self.status_text = ft.Text(
             t("status.ready"),
-            size=12.5,
+            size=12,
             color=C_FG,
-            expand=True,
             max_lines=1,
             overflow=ft.TextOverflow.ELLIPSIS,
         )
+        self._latest_log_text = ft.Text(
+            t("home.latest_log_empty"),
+            size=11.5,
+            font_family="Consolas",
+            color=C_DIM,
+            max_lines=1,
+            overflow=ft.TextOverflow.ELLIPSIS,
+            expand=True,
+        )
         status_bar = ft.Container(
-            margin=ft.Margin.only(left=16, right=16, bottom=12),
-            padding=ft.Padding.only(left=12, right=12),
-            height=42,
+            margin=ft.Margin.only(left=16, right=16, bottom=12, top=8),
+            padding=ft.Padding.only(left=12, right=8),
+            height=38,
             bgcolor=C_PANEL,
-            border_radius=8,
+            border_radius=10,
             border=ft.Border.all(1, C_BORDER),
             content=ft.Row(
-                [self.status_dot, self.status_text],
+                [
+                    self.status_dot,
+                    self.status_text,
+                    ft.Container(width=1, height=16, bgcolor=C_BORDER),
+                    ft.Icon(ft.Icons.TERMINAL, size=14, color=C_DIM),
+                    self._latest_log_text,
+                    ft.TextButton(
+                        content=self._reg_text("home.open_logs", size=11.5, color="#8ab4ff", no_wrap=True),
+                        height=26,
+                        on_click=lambda e: self._switch_tab("logs"),
+                        style=ft.ButtonStyle(
+                            padding=ft.Padding.symmetric(horizontal=8, vertical=0),
+                            shape=ft.RoundedRectangleBorder(radius=6),
+                        ),
+                    ),
+                ],
                 spacing=8,
                 vertical_alignment=ft.CrossAxisAlignment.CENTER,
             ),
@@ -472,6 +496,15 @@ class App:
     def set_status(self, key: str, /, **kwargs) -> None:
         self.q.put(("status", (key, kwargs)))
 
+    def _update_latest_log(self, line: str) -> None:
+        text = str(line or "").strip()
+        if not text:
+            return
+        self._latest_log_text.value = text
+        self._latest_log_text.color = TAG_COLOR.get(pick_tag(text), C_FG)
+        if self._latest_log_text.page:
+            self._latest_log_text.update()
+
     def _apply_status(self, spec: tuple[str, dict]) -> None:
         key, kwargs = spec
         self._status_spec = (key, kwargs)
@@ -483,7 +516,7 @@ class App:
         if self._tray is not None and config.get_bool(
             "ui", "tray_tooltip_running", default=True
         ):
-            self._tray.set_tip("CZN Launcher Lite —— %s" % text)
+            self._tray.set_tip("%s — %s" % (t("app.brand_name"), text))
 
     def _on_page_error(self, e) -> None:
         self.log_msg("gui.log.ui_error", err=getattr(e, "data", e))
@@ -1045,11 +1078,11 @@ class App:
             self._tray_intents = queue.Queue()
             self._tray = TrayIcon(
                 self._tray_intents,
-                tooltip="CZN Launcher Lite",
+                tooltip=t("app.brand_name"),
                 icon_path=paths.icon_file(),
             )
             ok = self._tray.start(
-                info=t("dlg.tray.balloon_enabled"), title="CZN Launcher Lite"
+                info=t("dlg.tray.balloon_enabled"), title=t("app.brand_name")
             )
         except Exception as e:
             self._tray = None

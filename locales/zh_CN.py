@@ -18,8 +18,9 @@ DEFAULT_HELP = (
 
 MESSAGES: dict[str, str] = {
     # ---------------- 应用标题 / 顶栏 ----------------
-    "app.window_title": "ChaosZeroNightmareLauncher-Lite 卡厄思梦境极简启动器",
-    "app.subtitle": "Chaos Zero Nightmare · 第三方极简启动器",
+    "app.brand_name": "织梦",
+    "app.window_title": "织梦",
+    "app.subtitle": "轻量化启动与模组加载器",
     "nav.help": "使用说明",
     "nav.lang_tooltip": "切换界面语言 / Switch language",
     "nav.tray": "托盘",
@@ -31,13 +32,15 @@ MESSAGES: dict[str, str] = {
     # ---------------- 主页账号状态 / 模组页 / 设置页 ----------------
     "home.account_title": "账号状态",
     "home.account_logged_in": "已保存本地凭据：{nickname}",
-    "home.account_not_logged_in": "未登录（请扫码登录或账密登录）",
+    "home.account_not_logged_in": "未登录（请扫码、Google 或账密登录）",
     "home.account_guid": "GUID: {guid}",
     "home.open_logs": "查看日志 →",
     "home.latest_log_empty": "就绪，等待操作…",
     "home.preview_video": "播放动画",
     "home.stop_video": "停止动画",
+    "home.hero_title": "织梦",
     "home.hero_tagline": "轻量化启动 · 双模式引导 · 一体化模组管理",
+    "home.more_actions": "更多",
     "home.mode_badge": "{mode} · {mods} 个模组",
     "home.mode_ucldr": "ucldr",
     "home.mode_safecut": "Safecut 直启",
@@ -416,12 +419,12 @@ MESSAGES: dict[str, str] = {
     "cfg.read_err": "读取 config.json 异常：{err!r}",
 
     # ---------------- czn_lite.py：会话与反馈日志 ----------------
-    "report.session_header": "CZN Launcher Lite 会话日志（已脱敏）\n",
+    "report.session_header": "织梦 会话日志（已脱敏）\n",
     "report.session_meta": "启动 {time} | 版本 {version} | 脱敏 {redaction}\n",
     "report.unspecified": "(未标注)",
     "report.redact_off": "关（明文）",
     "report.redact_on": "开",
-    "report.title": "CZN Launcher Lite 反馈日志",
+    "report.title": "织梦 反馈日志",
     "report.generated_at": "生成时间 : {time}",
     "report.version": "版本     : {version}",
     "report.executable": "可执行   : {exe}",

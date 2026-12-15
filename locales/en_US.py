@@ -30,8 +30,9 @@ DEFAULT_HELP = (
 
 MESSAGES: dict[str, str] = {
     # ---------------- App title / top bar ----------------
-    "app.window_title": "ChaosZeroNightmareLauncher-Lite — Chaos Zero Nightmare minimal launcher",
-    "app.subtitle": "Chaos Zero Nightmare · third-party minimal launcher",
+    "app.brand_name": "Astral",
+    "app.window_title": "Astral",
+    "app.subtitle": "Lightweight Launcher & ModLoader",
     "nav.help": "Help",
     "nav.lang_tooltip": "Switch language / 切换界面语言",
     "nav.tray": "Tray",
@@ -43,13 +44,15 @@ MESSAGES: dict[str, str] = {
     # ---------------- Home account status / Mods / Settings ----------------
     "home.account_title": "Account status",
     "home.account_logged_in": "Credentials saved: {nickname}",
-    "home.account_not_logged_in": "Not logged in (use QR or Password login)",
+    "home.account_not_logged_in": "Not logged in (QR, Google, or Password)",
     "home.account_guid": "GUID: {guid}",
     "home.open_logs": "Open logs →",
     "home.latest_log_empty": "Ready, waiting for action…",
     "home.preview_video": "Play video",
     "home.stop_video": "Stop video",
-    "home.hero_tagline": "Lightweight launch · Dual-mode boot · Unified ModLoader",
+    "home.hero_title": "Astral",
+    "home.hero_tagline": "Lightweight Launch · Dual-Mode Boot · Unified ModLoader",
+    "home.more_actions": "More",
     "home.mode_badge": "{mode} · {mods} mods",
     "home.mode_ucldr": "ucldr",
     "home.mode_safecut": "Safecut Direct",
@@ -441,12 +444,12 @@ MESSAGES: dict[str, str] = {
     "cfg.read_err": "error reading config.json: {err!r}",
 
     # ---------------- czn_lite.py: session & feedback logs ----------------
-    "report.session_header": "CZN Launcher Lite session log (redacted)\n",
+    "report.session_header": "Astral session log (redacted)\n",
     "report.session_meta": "started {time} | version {version} | redaction {redaction}\n",
     "report.unspecified": "(unspecified)",
     "report.redact_off": "off (plain text)",
     "report.redact_on": "on",
-    "report.title": "CZN Launcher Lite feedback log",
+    "report.title": "Astral feedback log",
     "report.generated_at": "Generated : {time}",
     "report.version": "Version   : {version}",
     "report.executable": "Executable: {exe}",
