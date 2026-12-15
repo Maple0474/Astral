@@ -49,6 +49,8 @@
  },
  "modloader": {
   "enabled": true,
+  "use_ucldr": false,
+  "safecut_tier": 4,
   "mods": {}
  },
  "ui": {

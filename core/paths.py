@@ -36,15 +36,21 @@ def assets_dir() -> Path:
     return bundle_dir() / "assets"
 
 
-def builtin_mods_dir() -> Path:
-    bundled = bundle_dir() / "mods"
-    if bundled.exists():
-        return bundled
+def mods_dir() -> Path:
+    """Single public Mods directory next to the executable (or repo root)."""
     return app_dir() / "mods"
 
 
+def builtin_mods_dir() -> Path:
+    return mods_dir()
+
+
 def user_mods_dir() -> Path:
-    return app_dir() / "user_mods"
+    return mods_dir()
+
+
+def cache_dir() -> Path:
+    return app_dir() / "cache"
 
 
 def backups_dir() -> Path:
