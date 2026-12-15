@@ -60,7 +60,7 @@ if errorlevel 1 (
 )
 
 echo [3/4] building (this takes 1-3 minutes)...
-set ARGS=--noconfirm --clean --windowed --name czn-lite-flet --icon assets\icon.ico --collect-all flet --collect-all flet_desktop --collect-all flet_video --collect-all curl_cffi --exclude-module numpy --exclude-module customtkinter --add-data "vendor\flet-windows.zip;flet_desktop/app" --add-data "modloader\runtime.js;modloader"
+set ARGS=--noconfirm --clean --windowed --uac-admin --name czn-lite-flet --icon assets\icon.ico --collect-all flet --collect-all flet_desktop --collect-all flet_video --collect-all curl_cffi --exclude-module numpy --exclude-module customtkinter --add-data "vendor\flet-windows.zip;flet_desktop/app" --add-data "modloader\runtime.js;modloader"
 py -m PyInstaller %ARGS% main.py
 if errorlevel 1 (
     echo [x] build failed

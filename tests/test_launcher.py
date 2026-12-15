@@ -191,6 +191,28 @@ class TestLauncherAuthAndRunner(unittest.TestCase):
                  mock.patch.object(modloader, "pre_launch", return_value=True):
                 self.assertFalse(runner.launch_with_pipeline({}, use_ucldr=True))
 
+    def test_launch_ucldr_winerror_740_uac_fallback(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            game_root = Path(tmp) / "CZN"
+            bin_dir = game_root / "bin"
+            bin_dir.mkdir(parents=True)
+            exe = bin_dir / "ssr-stove-shield.exe"
+            exe.write_bytes(b"MZ")
+            ucldr = bin_dir / "ucldr_ChaosZeroNightmare_GL_loader_x64.exe"
+            ucldr.write_bytes(b"MZ")
+
+            err_740 = OSError(740, "Elevation required")
+            err_740.winerror = 740
+            with mock.patch.object(game, "get_install_root", return_value=str(game_root)), \
+                 mock.patch.object(game, "get_game_exe_path", return_value=str(exe)), \
+                 mock.patch.object(modloader, "pre_launch", return_value=True), \
+                 mock.patch("launcher.runner.subprocess.Popen", side_effect=err_740), \
+                 mock.patch("launcher.runner._launch_via_shellexec", return_value=(True, 0, 999)) as m_sh:
+                ok = runner.launch_with_pipeline({}, use_ucldr=True)
+                self.assertTrue(ok)
+                m_sh.assert_called_once()
+                self.assertEqual(m_sh.call_args.kwargs.get("verb"), "runas")
+
 
 if __name__ == "__main__":
     unittest.main()

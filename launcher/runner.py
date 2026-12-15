@@ -399,6 +399,36 @@ def launch_with_pipeline(
     return launch_game(env, wait_seconds=wait_seconds, use_ucldr=resolved_ucldr)
 
 
+def _launch_via_shellexec(
+    file_path: str,
+    parameters: str | None,
+    working_dir: str | None,
+    verb: str = "open",
+    wait_seconds: int = 12,
+) -> tuple[bool, int, object]:
+    sei = _SHELLEXECUTEINFOW()
+    sei.cbSize = ctypes.sizeof(sei)
+    sei.fMask = 0x40
+    sei.lpVerb = verb
+    sei.lpFile = file_path
+    sei.lpParameters = parameters
+    sei.lpDirectory = working_dir
+    sei.nShow = 1
+
+    outcome: dict = {}
+
+    def _try():
+        ok_exec = ctypes.windll.shell32.ShellExecuteExW(ctypes.byref(sei))
+        outcome["done"] = True
+        outcome["ok"] = bool(ok_exec and sei.hProcess)
+        outcome["error"] = 0 if ok_exec else ctypes.GetLastError()
+
+    worker = threading.Thread(target=_try, daemon=True)
+    worker.start()
+    worker.join(wait_seconds)
+    return bool(outcome.get("done")), int(outcome.get("error", 0)), (sei.hProcess if outcome.get("ok") else None)
+
+
 def launch_game(
     env: dict,
     wait_seconds: int = 12,
@@ -439,45 +469,47 @@ def launch_game(
                 creationflags=flags | breakaway,
                 close_fds=True,
             )
-        except OSError:
+            print(t("launch.ucldr_ok", pid=proc.pid))
+            return True
+        except OSError as exc:
+            if getattr(exc, "winerror", None) == 740:
+                done, err_code, h_proc = _launch_via_shellexec(
+                    ucldr_path, game_exe_rel, install_root or None, verb="runas", wait_seconds=wait_seconds
+                )
+                if done and h_proc:
+                    print(t("launch.uac_fallback"))
+                    return True
+                print(t("launch.failed_detail", err=f"WinError 740 / runas={err_code}", file=ucldr_path, dir=install_root))
+                return False
             proc = subprocess.Popen(
                 [ucldr_path, game_exe_rel],
                 cwd=install_root or None,
                 creationflags=flags,
                 close_fds=True,
             )
-        print(t("launch.ucldr_ok", pid=proc.pid))
-        return True
+            print(t("launch.ucldr_ok", pid=proc.pid))
+            return True
 
     for key, value in env.items():
         if value is not None:
             os.environ[key] = str(value)
-    sei = _SHELLEXECUTEINFOW()
-    sei.cbSize = ctypes.sizeof(sei)
-    sei.fMask = 0x40
-    sei.lpVerb = "open"
-    sei.lpFile = game_exe_path
-    sei.lpParameters = None
-    sei.lpDirectory = install_root
-    sei.nShow = 1
 
-    outcome = {}
-
-    def _try():
-        ok_exec = ctypes.windll.shell32.ShellExecuteExW(ctypes.byref(sei))
-        outcome["done"] = True
-        outcome["ok"] = bool(ok_exec and sei.hProcess)
-        outcome["error"] = 0 if ok_exec else ctypes.GetLastError()
-
-    worker = threading.Thread(target=_try, daemon=True)
-    worker.start()
-    worker.join(wait_seconds)
-
-    if outcome.get("done"):
-        if outcome["ok"]:
-            print(t("launch.shellexec_ok", handle=sei.hProcess))
+    done, err_code, h_proc = _launch_via_shellexec(
+        game_exe_path, None, install_root or None, verb="open", wait_seconds=wait_seconds
+    )
+    if done:
+        if h_proc:
+            print(t("launch.shellexec_ok", handle=h_proc))
             return True
-        print(t("launch.shellexec_err", code=outcome["error"]))
+        if err_code == 740:
+            done_uac, err_uac, h_uac = _launch_via_shellexec(
+                game_exe_path, None, install_root or None, verb="runas", wait_seconds=wait_seconds
+            )
+            if done_uac and h_uac:
+                print(t("launch.uac_fallback"))
+                return True
+            err_code = err_uac
+        print(t("launch.shellexec_err", code=err_code))
     else:
         print(t("launch.shellexec_timeout", seconds=wait_seconds))
 
@@ -499,6 +531,16 @@ def launch_game(
         process = subprocess.Popen([game_exe_path], cwd=install_root or None)
         print(t("launch.createproc_ok", pid=process.pid))
         return True
+    except OSError as e:
+        if getattr(e, "winerror", None) == 740:
+            done_uac, _err_uac, h_uac = _launch_via_shellexec(
+                game_exe_path, None, install_root or None, verb="runas", wait_seconds=wait_seconds
+            )
+            if done_uac and h_uac:
+                print(t("launch.uac_fallback"))
+                return True
+        print(t("launch.failed_detail", err=e, file=game_exe_path, dir=install_root))
+        return False
     except Exception as e:
         print(t("launch.failed_detail", err=e, file=game_exe_path, dir=install_root))
         return False

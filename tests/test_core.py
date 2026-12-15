@@ -122,6 +122,7 @@ class TestCoreEvents(unittest.TestCase):
 class TestPlatformUtils(unittest.TestCase):
     def test_is_wine_and_font_rank(self):
         self.assertIsInstance(platform_utils.is_wine(), bool)
+        self.assertIsInstance(platform_utils.is_admin(), bool)
         self.assertIsNotNone(platform_utils._font_rank("msyh.ttc"))
         self.assertIsNone(platform_utils._font_rank("readme.txt"))
 

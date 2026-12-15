@@ -61,7 +61,7 @@ jobs:
 
       - name: Build with PyInstaller
         run: |
-          python -m PyInstaller --noconfirm --clean --windowed --name $env:APP_NAME `
+          python -m PyInstaller --noconfirm --clean --windowed --uac-admin --name $env:APP_NAME `
             --icon assets\icon.ico `
             --collect-all flet --collect-all flet_desktop --collect-all flet_video `
             --collect-all curl_cffi --exclude-module numpy --exclude-module customtkinter `

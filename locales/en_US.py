@@ -498,6 +498,7 @@ MESSAGES: dict[str, str] = {
     "launch.failed_detail": "[x] Launch failed: {err} (file={file} dir={dir})",
     "launch.ucldr_missing": "[x] ucldr loader not found: {exe}",
     "launch.ucldr_ok": "[launch] Game launched via ucldr (pid={pid})",
+    "launch.uac_fallback": "[launch] Elevation required (WinError 740), launched via UAC runas",
     "launch.diag_stdout": "[launch] diagnostic mode: stdout/stderr → {path}",
     "launch.main_pid": "[launch] main executable pid={pid}",
     "launch.no_game_token_warn": "[!] No game-level token, falling back to launcher level (the game backend will return 41002)",
