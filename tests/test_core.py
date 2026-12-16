@@ -28,6 +28,35 @@ class TestCorePaths(unittest.TestCase):
         custom = paths.state_file("~/custom-czn-state.json")
         self.assertEqual(custom.name, "custom-czn-state.json")
 
+    def test_discover_launch_videos(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for name in (
+                "launch10.mp4",
+                "launch2.MP4",
+                "launch_intro.webm",
+                "launch3.mkv",
+                "launchx.mov",
+                "launch4.txt",
+                "launch5",
+                "other.mp4",
+            ):
+                (root / name).write_bytes(b"")
+            (root / "launch_dir.mp4").mkdir()
+            found = [p.name for p in paths.discover_launch_videos(root)]
+            self.assertEqual(
+                found,
+                [
+                    "launch2.MP4",
+                    "launch3.mkv",
+                    "launch10.mp4",
+                    "launch_intro.webm",
+                    "launchx.mov",
+                ],
+            )
+            self.assertEqual(paths.discover_launch_videos(root / "missing"), [])
+            self.assertEqual(paths.discover_launch_videos(Path(tmp) / "empty"), [])
+
 
 class TestCoreConfig(unittest.TestCase):
     def test_partitioned_read_and_write(self):

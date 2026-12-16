@@ -25,6 +25,8 @@
 5. 如需启用或调整模组，在「模组」页切换总开关、引导模式及各模组状态
 6. 点「启动游戏」一键完成续期、补丁同步、管道服务与主程序拉起
 
+启动动画会自动扫描 `assets/videos/` 下所有 `launch*` 视频（如 `launch1.mp4`、`launch2.mp4`、`launch_intro.webm`、`launch3.mkv`），无需改代码；支持的后缀以 `core/paths.py` 中的 `SUPPORTED_VIDEO_EXTS` 为准。运行日志仅在停留在底部时自动跟随新日志，向上翻看历史时不会被拉回底部，可点「跳到最新」返回。
+
 **从源码运行**
 
 ```bash

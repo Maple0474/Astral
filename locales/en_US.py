@@ -67,6 +67,7 @@ MESSAGES: dict[str, str] = {
     "home.quick_actions": "Quick actions",
     "logs.title": "Runtime logs",
     "logs.clear_btn": "Clear view",
+    "logs.jump_latest": "Jump to latest",
 
     "mods.title": "Mods",
     "mods.patch_status_label": "Game EXE modification status",
@@ -385,7 +386,7 @@ MESSAGES: dict[str, str] = {
     "gui.log.export_err": "[x] Failed to export feedback log: {err}",
     "gui.log.export_ok": "[+] Feedback log exported (redacted, safe to share): {path}",
     "gui.log.export_plain_note": "[dbg] The on-screen log is plain text (contains credentials); share the file above instead",
-    "gui.log.video_missing": "[!] Launch animation missing (assets/videos/*.mp4), skipped",
+    "gui.log.video_missing": "[!] Launch animation missing (assets/videos/launch*.<mp4/webm/mkv/...>), skipped",
     "gui.log.no_video_assets": "no launch animation files",
     "gui.log.video_unavailable": "[!] Launch animation unavailable: {err}",
     "gui.log.video_play_err": "[!] Launch animation failed to play: {err}",

@@ -8,6 +8,7 @@ import inspect
 import os
 import time
 from typing import Callable
+from urllib.parse import quote
 
 import flet as ft
 import flet_video
@@ -622,15 +623,13 @@ class HomeView:
         return False
 
     def _discover_videos(self) -> list[str]:
-        vdir = paths.videos_dir()
-        found = []
-        for name in ("launch1.mp4", "launch2.mp4"):
-            if (vdir / name).exists():
-                found.append("/videos/" + name)
-        if not found:
+        files = paths.discover_launch_videos()
+        if not files:
             self._log_msg("gui.log.video_missing")
             raise RuntimeError(t("gui.log.no_video_assets"))
-        return found
+        # Discovered fresh on every play so newly added launch*.mp4/webm/... files
+        # (e.g. launch3.mp4, launch_intro.webm) are picked up without code changes.
+        return ["/videos/" + quote(p.name) for p in files]
 
     def _set_video_btn_state(self, playing: bool) -> None:
         self._video_playing = playing

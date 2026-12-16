@@ -2,6 +2,7 @@
 """Dedicated log viewer component for the Logs tab."""
 from __future__ import annotations
 
+import math
 from typing import Callable
 
 import flet as ft
@@ -21,7 +22,15 @@ from ui.components.theme import (
 
 
 class LogDrawer:
-    """Encapsulates the scrollable log view, clear/export actions, and latest-line callback."""
+    """Encapsulates the scrollable log view, clear/export actions, and latest-line callback.
+
+    Smart tail-follow: new lines only pull the viewport down while the user is at
+    (or very near) the bottom. Scrolling up pauses following and reveals a
+    "jump to latest" chip; scrolling back to the bottom resumes it automatically.
+    """
+
+    # Pixels from the bottom still treated as "at the bottom" (rounding, padding).
+    _BOTTOM_TOLERANCE = 24.0
 
     def __init__(
         self,
@@ -35,13 +44,35 @@ class LogDrawer:
         self._log_msg = log_msg
         self._on_latest_line = on_latest_line
         self._log_entries: list[tuple] = []
+        self._follow_tail = bool(config.get_bool("ui", "log_autoscroll", default=True))
 
         self.log_view = ft.ListView(
             expand=True,
             spacing=2,
             padding=ft.Padding.all(12),
-            auto_scroll=bool(config.get_bool("ui", "log_autoscroll", default=True)),
+            auto_scroll=self._follow_tail,
+            on_scroll=self._on_log_scroll,
             clip_behavior=ft.ClipBehavior.HARD_EDGE,
+        )
+
+        self._jump_latest_btn = ft.TextButton(
+            content=ft.Row(
+                [
+                    ft.Icon(ft.Icons.KEYBOARD_ARROW_DOWN, size=16, color=C_FG),
+                    reg_text("logs.jump_latest", size=12, color=C_FG, no_wrap=True),
+                ],
+                spacing=4,
+                tight=True,
+            ),
+            height=32,
+            visible=False,
+            on_click=self._jump_to_latest,
+            style=ft.ButtonStyle(
+                bgcolor=C_PANEL_2,
+                color=C_FG,
+                padding=ft.Padding.symmetric(horizontal=12, vertical=0),
+                shape=ft.RoundedRectangleBorder(radius=999),
+            ),
         )
 
         btn_clear = ft.TextButton(
@@ -106,7 +137,27 @@ class LogDrawer:
                         bgcolor=C_LOG,
                         border_radius=12,
                         border=ft.Border.all(1, C_BORDER),
-                        content=ft.SelectionArea(content=self.log_view, expand=True),
+                        clip_behavior=ft.ClipBehavior.ANTI_ALIAS,
+                        content=ft.Stack(
+                            [
+                                ft.Container(
+                                    left=0,
+                                    right=0,
+                                    top=0,
+                                    bottom=0,
+                                    content=ft.SelectionArea(
+                                        content=self.log_view, expand=True
+                                    ),
+                                ),
+                                ft.Container(
+                                    right=14,
+                                    bottom=14,
+                                    content=self._jump_latest_btn,
+                                ),
+                            ],
+                            expand=True,
+                            fit=ft.StackFit.EXPAND,
+                        ),
                     ),
                 ],
                 spacing=10,
@@ -117,8 +168,49 @@ class LogDrawer:
     def clear_view(self, e=None) -> None:
         self._log_entries.clear()
         self.log_view.controls.clear()
+        self._follow_tail = bool(config.get_bool("ui", "log_autoscroll", default=True))
+        self.log_view.auto_scroll = self._follow_tail
+        self._set_jump_btn_visible(False)
         if self.log_view.page:
             self.log_view.update()
+
+    def _set_jump_btn_visible(self, visible: bool) -> None:
+        if self._jump_latest_btn.visible == visible:
+            return
+        self._jump_latest_btn.visible = visible
+        if self._jump_latest_btn.page:
+            self._jump_latest_btn.update()
+
+    def _set_follow_tail(self, follow: bool, update: bool = True) -> None:
+        self._follow_tail = follow
+        self.log_view.auto_scroll = follow
+        self._set_jump_btn_visible(not follow)
+        if update and self.log_view.page:
+            self.log_view.update()
+
+    @classmethod
+    def _is_at_bottom(cls, e) -> bool | None:
+        """Best-effort at-bottom test from Flet's OnScrollEvent fields."""
+        try:
+            pixels = float(getattr(e, "pixels", 0.0) or 0.0)
+            max_extent = float(getattr(e, "max_scroll_extent", 0.0) or 0.0)
+        except (TypeError, ValueError):
+            return None
+        if not math.isfinite(pixels) or not math.isfinite(max_extent):
+            return None
+        if max_extent <= 0:
+            return True
+        return (max_extent - pixels) <= cls._BOTTOM_TOLERANCE
+
+    def _on_log_scroll(self, e) -> None:
+        at_bottom = self._is_at_bottom(e)
+        if at_bottom is None or at_bottom == self._follow_tail:
+            return
+        # User scrolled away from the tail -> stop pulling; scrolled back -> resume.
+        self._set_follow_tail(at_bottom)
+
+    def _jump_to_latest(self, e=None) -> None:
+        self._set_follow_tail(True)
 
     def _render_entry(self, entry: tuple, lang_code: str | None = None) -> list[str]:
         lc = lang_code or lang()
@@ -170,6 +262,9 @@ class LogDrawer:
             ]
         if self.log_view.page:
             self.log_view.update()
+        if not self._follow_tail:
+            # User is reading history: keep their position and offer the jump chip.
+            self._set_jump_btn_visible(True)
         if last_line and self._on_latest_line is not None:
             self._on_latest_line(last_line)
 

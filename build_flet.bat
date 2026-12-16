@@ -75,7 +75,10 @@ if exist mods (
     xcopy /e /i /y mods dist\%APP_NAME%\mods >nul
 )
 mkdir dist\%APP_NAME%\assets\videos >nul 2>nul
-copy /y assets\videos\*.mp4 dist\%APP_NAME%\assets\videos\ >nul
+rem copy every container format core\paths.py knows about (launch*.mp4, launch*.webm, ...)
+for %%E in (mp4 m4v webm mkv mov avi flv wmv mpg mpeg ts m2ts mts vob 3gp ogv m3u8 mpd) do (
+    copy /y assets\videos\*.%%E dist\%APP_NAME%\assets\videos\ >nul 2>nul
+)
 copy /y assets\icon.ico dist\%APP_NAME%\assets\ >nul
 rem 512 px copy of the 2048 px icon.png for linux_desktop_icon.py (sharp
 rem taskbar icon on Linux, ~0.5 MB instead of 5.5 MB). Pillow is required above.

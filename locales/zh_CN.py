@@ -53,6 +53,7 @@ MESSAGES: dict[str, str] = {
     "home.quick_actions": "快捷操作",
     "logs.title": "运行日志",
     "logs.clear_btn": "清空显示",
+    "logs.jump_latest": "跳到最新",
 
     "mods.title": "模组管理",
     "mods.patch_status_label": "当前游戏 EXE 修改情况",
@@ -358,7 +359,7 @@ MESSAGES: dict[str, str] = {
     "gui.log.export_err": "[x] 导出反馈日志失败：{err}",
     "gui.log.export_ok": "[+] 反馈日志已导出（已脱敏，可直接发送）: {path}",
     "gui.log.export_plain_note": "[dbg] 界面日志为明文（含凭据），外发请用上面这个文件",
-    "gui.log.video_missing": "[!] 启动动画素材缺失（assets/videos/*.mp4），跳过",
+    "gui.log.video_missing": "[!] 启动动画素材缺失（assets/videos/launch*.<mp4/webm/mkv/...>），跳过",
     "gui.log.no_video_assets": "无启动动画素材",
     "gui.log.video_unavailable": "[!] 启动动画不可用：{err}",
     "gui.log.video_play_err": "[!] 启动动画播放失败：{err}",
