@@ -205,7 +205,7 @@ class TestModloaderComposer(unittest.TestCase):
             self.assertNotIn("extractCharIdFromCardId", composed)
             self.assertIn("_rsp\\d+", composed)
             self.assertIn("toggleLbkCardId", composed)
-            self.assertIn("CARD-API", composed)
+            self.assertNotIn("CARD-API", composed)
             self.assertIn("set_profile_portrait", composed)
             self.assertIn("savedata_bookmark_style", composed)
             self.assertIn("style_bookmark_save", composed)
