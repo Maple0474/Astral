@@ -1,4 +1,4 @@
-/* ==== SKINUNLOCKER-BEGIN 0.8.1-beta ==== */
+/* ==== SKINUNLOCKER-BEGIN 0.8.2-beta ==== */
 /* Strategy-2 SkinUnlocker:
  *   1. Active mode (!probe_mode && active_unlock, default ON):
  *      - Fail-closed gate: requires Network.prototype.query + NetQueryHandle.prototype.oncomplete hooked.
@@ -18,7 +18,7 @@
   G.__CZN_SKINUNLOCKER_INSTALLED__ = true;
 
   var MOD_ID = 'skinunlocker';
-  var VERSION = '0.8.1-beta';
+  var VERSION = '0.8.2-beta';
   var CONFIG_FILE = 'skin_unlocker_config.json';
   var CATALOG_FILE = 'skin_unlocker_catalog.json';
   var SYMBOLS_FILE = 'skin_unlocker_symbols.json';
@@ -269,6 +269,17 @@
     }
   }
 
+  function isSkinValidForChar(charId, skinId) {
+    var cid = String(charId || '').trim();
+    var sid = String(skinId || '').trim();
+    if (!cid || !sid) return false;
+    var row = catalog.skinById[sid];
+    if (row && row.link_char_base_id !== undefined && row.link_char_base_id !== null) {
+      return String(row.link_char_base_id) === cid;
+    }
+    return sid.indexOf(cid + '_') === 0;
+  }
+
   function sanitizeCharSkinsMap(rawMap) {
     var clean = {};
     if (!rawMap || typeof rawMap !== 'object' || Array.isArray(rawMap)) return clean;
@@ -276,7 +287,7 @@
     for (var i = 0; i < cks.length; i++) {
       var k = cks[i];
       var v = rawMap[k];
-      if (Number(k) >= 1000 && v) clean[k] = String(v);
+      if (Number(k) >= 1000 && v && isSkinValidForChar(k, String(v))) clean[k] = String(v);
     }
     return clean;
   }
@@ -524,6 +535,10 @@
       applyLocalCharSkinToLiveObjects(key, '', rawParamVal);
     } else {
       var cleanVal = String(skinId).trim();
+      if (!isSkinValidForChar(key, cleanVal)) {
+        log('CFG rejected mismatched skin ' + cleanVal + ' for char ' + key);
+        return false;
+      }
       localCfg.charSkins[key] = cleanVal;
       if (state.liveEquippedSkinsRef && typeof state.liveEquippedSkinsRef === 'object') {
         state.liveEquippedSkinsRef[key] = cleanVal;
@@ -1453,7 +1468,7 @@
     var ks = Object.keys(row);
     for (var i = 0; i < ks.length; i++) {
       var k = ks[i];
-      if (!/skin/i.test(k)) continue;
+      if (!/(^|_)skin($|_)/i.test(k)) continue;
       var v = row[k];
       if (v === null || v === undefined) continue;
       var sv = String(v).trim();
@@ -1711,8 +1726,11 @@
           rawSkinParam: rawSkinParam
         };
       }
-      var fallbackSkin = skinId !== undefined && skinId !== null ? String(skinId) : state.uiContext.skinId;
-      return { kind: 'char', targetId: String(charId), skinId: fallbackSkin || '', rawSkinParam: rawSkinParam };
+      var fallbackSkin = (skinId !== undefined && skinId !== null)
+        ? String(skinId)
+        : (state.uiContext.skinId && isSkinValidForChar(charId, state.uiContext.skinId) ? state.uiContext.skinId : '');
+      if (!fallbackSkin) return null;
+      return { kind: 'char', targetId: String(charId), skinId: fallbackSkin, rawSkinParam: rawSkinParam };
     }
 
     if (skinId !== undefined && skinId !== null && catalog.skinById[String(skinId)]) {
@@ -1723,7 +1741,9 @@
     }
 
     if (state.uiContext.charId && Number(state.uiContext.charId) >= 1000) {
-      return { kind: 'char', targetId: state.uiContext.charId, skinId: state.uiContext.skinId || '', rawSkinParam: state.uiContext.skinId };
+      if (!state.uiContext.skinId || isSkinValidForChar(state.uiContext.charId, state.uiContext.skinId)) {
+        return { kind: 'char', targetId: state.uiContext.charId, skinId: state.uiContext.skinId || '', rawSkinParam: state.uiContext.skinId };
+      }
     }
     return null;
   }
@@ -1742,58 +1762,6 @@
       }
     }
     return false;
-  }
-
-  function findUnownedSkinReasonInValue(val, depth) {
-    if (val === null || val === undefined || depth > 4) return '';
-    if (typeof val === 'string' || typeof val === 'number') {
-      var sv = String(val).trim();
-      if (!sv) return '';
-      var assetEnt = state.skinLinkedAssetIndex[sv];
-      if (assetEnt && isSkinItemOrModelUnowned(assetEnt.skinItemId, assetEnt.skinModelId)) {
-        return 'asset:' + assetEnt.table + ':' + sv + '->' + (assetEnt.skinItemId || assetEnt.skinModelId);
-      }
-      if (catalog.skinToItemId[sv] && !state.realOwnedLookup[catalog.skinToItemId[sv]]) {
-        return 'skinModel:' + sv;
-      }
-      if ((catalog.charSkinItemIds[sv] || catalog.cardSkinItemIds[sv]) && !state.realOwnedLookup[sv]) {
-        return 'skinItem:' + sv;
-      }
-      if (typeof val === 'string') {
-        var embModel = matchSkinModelInString(sv);
-        if (embModel && !state.realOwnedLookup[catalog.skinToItemId[embModel]]) {
-          return 'embeddedSkinModel:' + embModel + ' in ' + sv;
-        }
-      }
-      return '';
-    }
-    if (Array.isArray(val)) {
-      for (var i = 0; i < val.length && i < 64; i++) {
-        var r1 = findUnownedSkinReasonInValue(val[i], depth + 1);
-        if (r1) return r1;
-      }
-      return '';
-    }
-    if (typeof val === 'object') {
-      var ks = Object.keys(val);
-      for (var j = 0; j < ks.length && j < 48; j++) {
-        if (ks[j] === 'cmd') continue;
-        var r2 = findUnownedSkinReasonInValue(val[ks[j]], depth + 1);
-        if (r2) return r2;
-      }
-    }
-    return '';
-  }
-
-  function matchBlockedAssetCommand(cmd, params) {
-    if (!isActiveAllowed()) return '';
-    var c = String(cmd || '');
-    var p = params && typeof params === 'object' ? params : {};
-    var sub = p.cmd !== undefined ? String(p.cmd) : '';
-    var isTarget = (c === 'business_card' && PROFILE_WRITE_SUBCMD_RE.test(sub)) ||
-      (c === 'lobby' && sub === 'apply_lobby_setting');
-    if (!isTarget) return '';
-    return findUnownedSkinReasonInValue(p, 0);
   }
 
   function matchBlockedExcursionCommand(cmd, params) {
@@ -1893,7 +1861,7 @@
       return true;
     }
 
-    if (state.inSkinConfirmDepth > 0 || state.inCardSkinEquipDepth > 0 || (Date.now() - state.lastConfirmTs < 400)) {
+    if (state.inSkinConfirmDepth > 0 || state.inCardSkinEquipDepth > 0) {
       if (c !== 'lobby' || sub !== 'lobby_update') return true;
     }
 
@@ -2499,6 +2467,11 @@
   function scanSkinUIContext(uiInst, methodName, args) {
     try {
       if (!uiInst || typeof uiInst !== 'object') return;
+      if (methodName === 'selectCombatant') {
+        state.uiContext.charId = '';
+        state.uiContext.skinId = '';
+        state.uiContext.slotIndex = -1;
+      }
       var ks = Object.keys(uiInst);
       if (!state.uiContext.sampledFields) {
         state.uiContext.sampledFields = true;
@@ -2656,7 +2629,7 @@
         if (!isActiveAllowed()) return origRes;
         var charId = extractCharIdValue(arguments[0]);
         var localSkin = charId ? localCfg.charSkins[charId] : '';
-        if (!localSkin) return origRes;
+        if (!localSkin || !isSkinValidForChar(charId, localSkin)) return origRes;
         var mtype = arguments[1] !== undefined ? String(arguments[1]) : '';
         if (/battle/i.test(mtype) && !hasBattleModelForSkin(localSkin)) {
           return origRes;
@@ -2686,7 +2659,7 @@
             if (!isActiveAllowed()) return origRes;
             var charId = extractCharIdValue(arguments[0]);
             var localSkin = charId ? localCfg.charSkins[charId] : '';
-            if (!localSkin) return origRes;
+            if (!localSkin || !isSkinValidForChar(charId, localSkin)) return origRes;
 
             if (battleOnlyGetters[mname] && !hasBattleModelForSkin(localSkin)) {
               if (!state.skippedBattleSkins[localSkin]) {
@@ -3060,4 +3033,4 @@
 
   log('READY version=' + state.version + ' probe_mode=' + opts.probe_mode + ' active_unlock=' + opts.active_unlock + ' log_all=' + opts.log_all_netquery);
 })();
-/* ==== SKINUNLOCKER-END 0.8.1-beta ==== */
+/* ==== SKINUNLOCKER-END 0.8.2-beta ==== */
