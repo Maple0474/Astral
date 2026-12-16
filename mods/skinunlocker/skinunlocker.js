@@ -1325,10 +1325,7 @@
     var db = refs.db;
     if (!db) return null;
     if (!forceWrite && !isVerboseLog()) {
-      var existingAudit = readTextFile(AUDIT_FILE);
-      if (existingAudit && existingAudit.indexOf('"auditSchema": 2') >= 0) {
-        return null;
-      }
+      return null;
     }
 
     var coreSkip = {
@@ -2644,7 +2641,9 @@
       dumpSymbolSnapshot(ml, 'post_load');
     }
     armActiveOwnershipSpoofs();
-    try { runSkinRefAudit(false); } catch (eAudit) { log('AUDIT err: ' + safeType(eAudit)); }
+    if (isVerboseLog()) {
+      try { runSkinRefAudit(false); } catch (eAudit) { log('AUDIT err: ' + safeType(eAudit)); }
+    }
     flushProbeLog();
 
     if (opts.probe_mode) {
