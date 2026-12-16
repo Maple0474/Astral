@@ -1,4 +1,4 @@
-/* ==== SKINUNLOCKER-BEGIN 0.8.3-beta ==== */
+/* ==== SKINUNLOCKER-BEGIN 0.8.4-beta ==== */
 /* Strategy-2 SkinUnlocker:
  *   1. Active mode (!probe_mode && active_unlock, default ON):
  *      - Fail-closed gate: requires Network.prototype.query + NetQueryHandle.prototype.oncomplete hooked.
@@ -18,7 +18,7 @@
   G.__CZN_SKINUNLOCKER_INSTALLED__ = true;
 
   var MOD_ID = 'skinunlocker';
-  var VERSION = '0.8.3-beta';
+  var VERSION = '0.8.4-beta';
   var CONFIG_FILE = 'skin_unlocker_config.json';
   var CATALOG_FILE = 'skin_unlocker_catalog.json';
   var SYMBOLS_FILE = 'skin_unlocker_symbols.json';
@@ -102,6 +102,10 @@
     inSkinConfirmDepth: 0,
     inCardSkinEquipDepth: 0,
     lastConfirmTs: 0,
+    inSkinPreviewDepth: 0,
+    skinPreviewActive: false,
+    skinPreviewCharId: '',
+    skinPreviewSlotIndex: -1,
     loggedRealQueryRet: false,
     loggedLoadUserKeys: false,
     loggedCharParentKeys: {},
@@ -1343,6 +1347,54 @@
       catalog.skinExcursionRows[etb] = { total: erows.length, matchedCount: matchedEx.length, matched: matchedEx };
     }
 
+    var preIndexAssetTables = ['style', 'profile_asset'];
+    var preIndexedAssetCount = 0;
+    for (var pi = 0; pi < preIndexAssetTables.length; pi++) {
+      var atb = preIndexAssetTables[pi];
+      var arows = extractRowsFromDB(db, atb);
+      if (!arows.length) continue;
+      for (var ari = 0; ari < arows.length; ari++) {
+        var arow = arows[ari];
+        if (!arow || typeof arow !== 'object') continue;
+        var aItemId = '';
+        var aModelId = '';
+        var linkedModel = arow.link_combatant_skin_model_id;
+        if (linkedModel !== undefined && linkedModel !== null && String(linkedModel).trim() !== '' && String(linkedModel).trim() !== 'none') {
+          aModelId = String(linkedModel).trim();
+          aItemId = catalog.skinToItemId[aModelId] || '';
+        }
+        if (!aItemId && !aModelId) {
+          var aref = findSkinRefInRow(arow);
+          if (aref && (aref.skinItemId || aref.skinModelId)) {
+            aItemId = aref.skinItemId || '';
+            aModelId = aref.skinModelId || '';
+          }
+        }
+        if (!aItemId && !aModelId) {
+          var aemb = findEmbeddedSkinModelInRow(arow);
+          if (aemb) {
+            aModelId = aemb;
+            aItemId = catalog.skinToItemId[aemb] || '';
+          }
+        }
+        if (aItemId || aModelId) {
+          state.dynamicSkinLinkedTables[atb] = 1;
+          var aRowId = arow.id !== undefined ? arow.id : arow._key;
+          if (aRowId !== undefined && aRowId !== null && aRowId !== '') {
+            state.skinLinkedAssetIndex[String(aRowId)] = {
+              table: atb,
+              skinItemId: aItemId,
+              skinModelId: aModelId
+            };
+            preIndexedAssetCount++;
+          }
+        }
+      }
+    }
+    if (preIndexedAssetCount > 0) {
+      log('DB pre-indexed skin assets: count=' + preIndexedAssetCount + ' tables=' + JSON.stringify(Object.keys(state.dynamicSkinLinkedTables)));
+    }
+
     if (!anyRows) return;
     state.dbReady = true;
     state.catalogSummary = summary;
@@ -1391,7 +1443,7 @@
       'user_portrait', 'user_profile', 'portrait',
       'sticker', 'profile_sticker', 'business_card_sticker', 'savedata_sticker', 'savedata_style',
       'savedata_bookmark', 'savedata_deco', 'profile_style', 'profile_bg', 'profile_background',
-      'deco_sticker', 'deco_item', 'stamp', 'emoji',
+      'deco_sticker', 'deco_item', 'stamp', 'emoji', 'style', 'style_tag_word',
       'achievement', 'mission', 'quest', 'archive_story', 'archive_char'
     ];
     for (var fi = 0; fi < fallbackNames.length; fi++) addName(fallbackNames[fi]);
@@ -2510,23 +2562,69 @@
     } catch (_e) {}
   }
 
+  function isSkinPreviewOverriding(charId, origRes) {
+    if (state.inSkinPreviewDepth > 0) return true;
+    if (state.skinPreviewActive && charId && String(charId) === state.skinPreviewCharId && state.skinPreviewSlotIndex === 0) {
+      return true;
+    }
+    if (typeof origRes === 'string' && catalog.skinById[origRes] && origRes !== localCfg.charSkins[charId]) {
+      return true;
+    }
+    return false;
+  }
+
   function hookSkinUIAndUtils() {
     var SkinUICls = G.PageCharacterInfoSkinUI;
     if (isObjOrFn(SkinUICls) && SkinUICls.prototype) {
       var uiProto = SkinUICls.prototype;
-      var trackMethods = ['selectCombatant', 'selectIndex', 'refreshSelection', 'buildSkinSlots'];
+      var trackMethods = ['selectCombatant', 'selectIndex', 'refreshSelection', 'refreshAppearance', 'buildSkinSlots'];
       for (var ti = 0; ti < trackMethods.length; ti++) {
         (function (mn) {
           if (typeof uiProto[mn] !== 'function' || uiProto[mn].__suTracked) return;
           var origFn = uiProto[mn];
           var wrappedFn = function () {
-            var r = origFn.apply(this, arguments);
-            scanSkinUIContext(this, mn, arguments);
-            return r;
+            state.skinPreviewActive = true;
+            state.inSkinPreviewDepth++;
+            if (mn === 'selectIndex' && typeof arguments[0] === 'number') {
+              state.skinPreviewSlotIndex = arguments[0];
+              state.uiContext.slotIndex = arguments[0];
+              if (arguments[0] === 0) state.uiContext.skinId = '';
+            } else if (mn === 'selectCombatant') {
+              state.skinPreviewCharId = '';
+              state.skinPreviewSlotIndex = -1;
+            }
+            try {
+              var r = origFn.apply(this, arguments);
+              scanSkinUIContext(this, mn, arguments);
+              if (state.uiContext.charId) state.skinPreviewCharId = state.uiContext.charId;
+              if (state.uiContext.slotIndex >= 0) state.skinPreviewSlotIndex = state.uiContext.slotIndex;
+              return r;
+            } finally {
+              state.inSkinPreviewDepth = Math.max(0, state.inSkinPreviewDepth - 1);
+            }
           };
           wrappedFn.__suTracked = true;
           uiProto[mn] = wrappedFn;
         })(trackMethods[ti]);
+      }
+
+      var closeMethods = ['close', 'onDestroy', 'onBtnBack', 'onBtnClose'];
+      for (var ci = 0; ci < closeMethods.length; ci++) {
+        (function (cn) {
+          if (typeof uiProto[cn] !== 'function' || uiProto[cn].__suCloseTracked) return;
+          var origClose = uiProto[cn];
+          var wrappedClose = function () {
+            state.skinPreviewActive = false;
+            state.skinPreviewCharId = '';
+            state.skinPreviewSlotIndex = -1;
+            state.uiContext.charId = '';
+            state.uiContext.skinId = '';
+            state.uiContext.slotIndex = -1;
+            return origClose.apply(this, arguments);
+          };
+          wrappedClose.__suCloseTracked = true;
+          uiProto[cn] = wrappedClose;
+        })(closeMethods[ci]);
       }
 
       if (typeof uiProto.onConfirm === 'function' && !uiProto.onConfirm.__suWrapped) {
@@ -2638,6 +2736,7 @@
         var charId = extractCharIdValue(arguments[0]);
         var localSkin = charId ? localCfg.charSkins[charId] : '';
         if (!localSkin || !isSkinValidForChar(charId, localSkin)) return origRes;
+        if (isSkinPreviewOverriding(charId, origRes)) return origRes;
         var mtype = arguments[1] !== undefined ? String(arguments[1]) : '';
         if (/battle/i.test(mtype) && !hasBattleModelForSkin(localSkin)) {
           return origRes;
@@ -2668,6 +2767,7 @@
             var charId = extractCharIdValue(arguments[0]);
             var localSkin = charId ? localCfg.charSkins[charId] : '';
             if (!localSkin || !isSkinValidForChar(charId, localSkin)) return origRes;
+            if (isSkinPreviewOverriding(charId, origRes)) return origRes;
 
             if (battleOnlyGetters[mname] && !hasBattleModelForSkin(localSkin)) {
               if (!state.skippedBattleSkins[localSkin]) {
@@ -3041,4 +3141,4 @@
 
   log('READY version=' + state.version + ' probe_mode=' + opts.probe_mode + ' active_unlock=' + opts.active_unlock + ' log_all=' + opts.log_all_netquery);
 })();
-/* ==== SKINUNLOCKER-END 0.8.3-beta ==== */
+/* ==== SKINUNLOCKER-END 0.8.4-beta ==== */
