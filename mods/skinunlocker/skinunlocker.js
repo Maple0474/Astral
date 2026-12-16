@@ -1,4 +1,4 @@
-/* ==== SKINUNLOCKER-BEGIN 0.8.7-beta ==== */
+/* ==== SKINUNLOCKER-BEGIN 0.8.8-beta ==== */
 /* Strategy-2 SkinUnlocker:
  *   1. Active mode (!probe_mode && active_unlock, default ON):
  *      - Fail-closed gate: requires Network.prototype.query + NetQueryHandle.prototype.oncomplete hooked.
@@ -20,7 +20,7 @@
   G.__CZN_SKINUNLOCKER_INSTALLED__ = true;
 
   var MOD_ID = 'skinunlocker';
-  var VERSION = '0.8.7-beta';
+  var VERSION = '0.8.8-beta';
   var CONFIG_FILE = 'skin_unlocker_config.json';
   var CATALOG_FILE = 'skin_unlocker_catalog.json';
   var SYMBOLS_FILE = 'skin_unlocker_symbols.json';
@@ -95,6 +95,11 @@
     blockedAssetCount: 0,
     blockedMultiplayCount: 0,
     inForeignSkinResolveDepth: 0,
+    foreignSkippedChars: 0,
+    foreignSkippedContainers: 0,
+    foreignSkinBypassCount: 0,
+    loggedForeignSkip: {},
+    loggedPartnerCallCounts: {},
     filteredVisitRowCount: 0,
     filteredAssetRowCount: 0,
     seenAssetTables: {},
@@ -2228,7 +2233,15 @@
 
   function registerLiveCharObject(obj, parentKey, forceAsCharacter) {
     if (!obj || typeof obj !== 'object') return '';
-    if (isForeignCharObject(obj)) return '';
+    if (isForeignCharObject(obj)) {
+      state.foreignSkippedChars++;
+      var foreignKey = 'char:' + String(parentKey || '') + ':' + String(obj.res_id !== undefined ? obj.res_id : (obj.char_res_id !== undefined ? obj.char_res_id : obj.char_id));
+      if (!state.loggedForeignSkip[foreignKey]) {
+        state.loggedForeignSkip[foreignKey] = true;
+        log('NET foreign char skipped key=' + foreignKey + ' is_own=' + safeStringify(obj.is_own, 20) + ' user_id=' + safeStringify(obj.user_id, 30));
+      }
+      return '';
+    }
     var rawId = obj.res_id !== undefined ? obj.res_id : (obj.char_res_id !== undefined ? obj.char_res_id : obj.char_id);
     if (rawId === undefined || rawId === null) return '';
     var numId = Number(rawId);
@@ -2364,7 +2377,15 @@
     function walk(node, depth, parentKey, foreignScope) {
       if (!node || typeof node !== 'object' || depth > 4) return;
       if (Array.isArray(node)) {
-        if (foreignScope) return;
+        if (foreignScope) {
+          state.foreignSkippedContainers++;
+          var ckey = 'container:' + String(parentKey || '');
+          if (!state.loggedForeignSkip[ckey]) {
+            state.loggedForeignSkip[ckey] = true;
+            log('NET foreign container skipped key=' + ckey + ' depth=' + depth);
+          }
+          return;
+        }
         var isCharArr = /^(characters|enter_chars|stage_chars|chars)$/i.test(parentKey || '');
         for (var i = 0; i < node.length && i < 300; i++) {
           var item = node[i];
@@ -2685,7 +2706,13 @@
           var wrappedPartner = function () {
             state.inForeignSkinResolveDepth++;
             try {
-              return origPartner.apply(this, arguments);
+              var partnerRes = origPartner.apply(this, arguments);
+              var pCount = state.loggedPartnerCallCounts[pn] || 0;
+              if (pCount < 10) {
+                state.loggedPartnerCallCounts[pn] = pCount + 1;
+                log('MP-PARTNER ' + pn + ' args=' + safeStringify(Array.prototype.slice.call(arguments, 0, 2), 220) + ' res=' + safeStringify(partnerRes, 220));
+              }
+              return partnerRes;
             } finally {
               state.inForeignSkinResolveDepth = Math.max(0, state.inForeignSkinResolveDepth - 1);
             }
@@ -2828,6 +2855,13 @@
       if (typeof CardSkinUtil.getEquippedSkinResForCard === 'function' && !CardSkinUtil.getEquippedSkinResForCard.__suWrapped) {
         var origEqRes = CardSkinUtil.getEquippedSkinResForCard;
         var wrappedEqRes = function (cardArg) {
+          if (state.inForeignSkinResolveDepth > 0) {
+            state.foreignSkinBypassCount++;
+            if (!state.loggedForeignSkip['bypass:CardSkinUtil.getEquippedSkinResForCard']) {
+              state.loggedForeignSkip['bypass:CardSkinUtil.getEquippedSkinResForCard'] = true;
+              log('UI partner bypass CardSkinUtil.getEquippedSkinResForCard args=' + safeStringify([cardArg], 120));
+            }
+          }
           if (isActiveAllowed() && state.inForeignSkinResolveDepth === 0) {
             var cid = extractIdValue(cardArg);
             var localSkin = cid ? localCfg.cardSkins[cid] : '';
@@ -2855,7 +2889,15 @@
           state.loggedArgShapes.getModelToken = true;
           log('UI CharacterModel.getModelToken args=' + safeStringify(Array.prototype.slice.call(arguments, 0, 3), 240) + ' res=' + safeStringify(origRes, 120));
         }
-        if (!isActiveAllowed() || state.inForeignSkinResolveDepth > 0) return origRes;
+        if (state.inForeignSkinResolveDepth > 0) {
+          state.foreignSkinBypassCount++;
+          if (!state.loggedForeignSkip['bypass:CharacterModel.getModelToken']) {
+            state.loggedForeignSkip['bypass:CharacterModel.getModelToken'] = true;
+            log('UI partner bypass CharacterModel.getModelToken args=' + safeStringify(Array.prototype.slice.call(arguments, 0, 2), 160) + ' res=' + safeStringify(origRes, 120));
+          }
+          return origRes;
+        }
+        if (!isActiveAllowed()) return origRes;
         var charId = extractCharIdValue(arguments[0]);
         var localSkin = charId ? localCfg.charSkins[charId] : '';
         if (!localSkin || !isSkinValidForChar(charId, localSkin)) return origRes;
@@ -2886,7 +2928,15 @@
               state.loggedArgShapes[mname] = true;
               log('UI CombatantSkinUtil.' + mname + ' args=' + safeStringify(Array.prototype.slice.call(arguments, 0, 3), 240) + ' res=' + safeStringify(origRes, 140));
             }
-            if (!isActiveAllowed() || state.inForeignSkinResolveDepth > 0) return origRes;
+            if (state.inForeignSkinResolveDepth > 0) {
+              state.foreignSkinBypassCount++;
+              if (!state.loggedForeignSkip['bypass:CombatantSkinUtil.' + mname]) {
+                state.loggedForeignSkip['bypass:CombatantSkinUtil.' + mname] = true;
+                log('UI partner bypass CombatantSkinUtil.' + mname + ' args=' + safeStringify(Array.prototype.slice.call(arguments, 0, 2), 160) + ' res=' + safeStringify(origRes, 120));
+              }
+              return origRes;
+            }
+            if (!isActiveAllowed()) return origRes;
             var charId = extractCharIdValue(arguments[0]);
             var localSkin = charId ? localCfg.charSkins[charId] : '';
             if (!localSkin || !isSkinValidForChar(charId, localSkin)) return origRes;
@@ -3234,6 +3284,9 @@
         blockedAssetCount: state.blockedAssetCount,
         blockedMultiplayCount: state.blockedMultiplayCount,
         inForeignSkinResolveDepth: state.inForeignSkinResolveDepth,
+        foreignSkippedChars: state.foreignSkippedChars,
+        foreignSkippedContainers: state.foreignSkippedContainers,
+        foreignSkinBypassCount: state.foreignSkinBypassCount,
         filteredVisitRowCount: state.filteredVisitRowCount,
         filteredAssetRowCount: state.filteredAssetRowCount,
         seenAssetTables: Object.keys(state.seenAssetTables),
@@ -3266,4 +3319,4 @@
 
   log('READY version=' + state.version + ' probe_mode=' + opts.probe_mode + ' active_unlock=' + opts.active_unlock + ' log_all=' + opts.log_all_netquery);
 })();
-/* ==== SKINUNLOCKER-END 0.8.7-beta ==== */
+/* ==== SKINUNLOCKER-END 0.8.8-beta ==== */
