@@ -188,6 +188,8 @@ class TestModloaderComposer(unittest.TestCase):
             self.assertIn("skin_unlocker_config.json", composed)
             self.assertIn("bindActiveUser", composed)
             self.assertIn("equip_info", composed)
+            self.assertIn("matchBlockedAssetCommand", composed)
+            self.assertIn("set_profile_portrait", composed)
             self.assertNotIn("__SKIN_TABLE__", composed)
             self.assertNotIn("/* __INJECT_T2S_DICT__ */", composed)
             self.assertNotIn("@V@", composed)

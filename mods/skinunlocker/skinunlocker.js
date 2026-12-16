@@ -1,4 +1,4 @@
-/* ==== SKINUNLOCKER-BEGIN 0.8.0-beta ==== */
+/* ==== SKINUNLOCKER-BEGIN 0.8.1-beta ==== */
 /* Strategy-2 SkinUnlocker:
  *   1. Active mode (!probe_mode && active_unlock, default ON):
  *      - Fail-closed gate: requires Network.prototype.query + NetQueryHandle.prototype.oncomplete hooked.
@@ -18,7 +18,7 @@
   G.__CZN_SKINUNLOCKER_INSTALLED__ = true;
 
   var MOD_ID = 'skinunlocker';
-  var VERSION = '0.8.0-beta';
+  var VERSION = '0.8.1-beta';
   var CONFIG_FILE = 'skin_unlocker_config.json';
   var CATALOG_FILE = 'skin_unlocker_catalog.json';
   var SYMBOLS_FILE = 'skin_unlocker_symbols.json';
@@ -40,6 +40,21 @@
   var OWNERSHIP_METHOD_RE = /^(has|is|check|getOwned|canEquip|isUnlocked).*Skin/i;
   var FN_PROTO_SKIP = { call: 1, apply: 1, bind: 1, toString: 1, constructor: 1 };
   var LOCKED_COND_SENTINEL = '__su_locked_unowned_skin__';
+  var ASSET_TABLE_RE = /(portrait|profile|business_card|honor|outline|title|medal|lobby|emblem|avatar|frame|banner|visit|messenger|sticker|emoji|illust|cutin|background|bg)/i;
+  var EMBED_SKIN_TABLE_RE = /(portrait|profile|business_card|honor|outline|title|medal|avatar|frame|lobby)/i;
+  var PROFILE_WRITE_SUBCMD_RE = /^(set_profile_portrait|set_profile_outline|set_profile_title|update_profile_style|update_medal)$/i;
+  var CORE_SKIN_TABLES = {
+    combatant_skin_model: 1,
+    shop_skin: 1,
+    item: 1,
+    card_skin: 1,
+    card_skin_package: 1,
+    item_skin: 1,
+    item_card_skin: 1,
+    unlock_condition_state: 1,
+    constant_meta: 1,
+    char_base: 1
+  };
 
   var rawOpts = (G.__CZN_MOD_OPTIONS__ && G.__CZN_MOD_OPTIONS__[MOD_ID]) || {};
   var opts = {
@@ -74,7 +89,12 @@
     skinExclusiveVisits: {},
     blockedVisitIds: {},
     blockedExcursionCount: 0,
+    blockedAssetCount: 0,
     filteredVisitRowCount: 0,
+    filteredAssetRowCount: 0,
+    seenAssetTables: {},
+    dynamicSkinLinkedTables: {},
+    skinLinkedAssetIndex: {},
     injectedSkinItemsCount: 0,
     blockedCount: 0,
     hydratedFromSync: 0,
@@ -244,7 +264,7 @@
     if (state.lines.length > 1000) {
       state.lines = state.lines.slice(-700);
     }
-    if (/^(READY|ACTIVE|FAIL-CLOSED|BLOCKED-LOCAL|BLOCKED-EXCURSION|SPOOF|DB |NET |UI |ML |CFG |FATAL)/.test(text) || state.lines.length % 10 === 0) {
+    if (/^(READY|ACTIVE|FAIL-CLOSED|BLOCKED-(LOCAL|EXCURSION|UNOWNED-ASSET)|SPOOF|DB |NET |UI |ML |CFG |FATAL)/.test(text) || state.lines.length % 10 === 0) {
       flushProbeLog();
     }
   }
@@ -890,21 +910,125 @@
     log('DB excursion isolation: unownedSkinItems=' + unowned.length + ' blockedVisitIds=' + Object.keys(blockedVisits).length);
   }
 
+  function isAssetFilterCandidateTable(tb) {
+    if (!tb || CORE_SKIN_TABLES[tb]) return false;
+    return tb === 'town_story_visit' ||
+      tb === 'town_normal_visit' ||
+      tb === 'char_messenger_condition' ||
+      !!state.dynamicSkinLinkedTables[tb] ||
+      ASSET_TABLE_RE.test(tb);
+  }
+
+  function hasConditionField(row) {
+    if (!row || typeof row !== 'object') return false;
+    var ks = Object.keys(row);
+    for (var i = 0; i < ks.length; i++) {
+      var k = ks[i];
+      if (/unlock.*condition|condition_id|condition/i.test(k) && typeof row[k] === 'string') {
+        var val = row[k].trim();
+        if (val && val !== 'none') return true;
+      }
+    }
+    return false;
+  }
+
+  function recordObservedAssetTable(tb) {
+    if (!tb || CORE_SKIN_TABLES[tb] || !ASSET_TABLE_RE.test(tb)) return;
+    if (!state.seenAssetTables[tb]) {
+      state.seenAssetTables[tb] = 1;
+      log('DB observed asset table: ' + tb);
+    }
+  }
+
+  function matchSkinModelInString(str) {
+    if (!str || typeof str !== 'string') return '';
+    var sv = str.trim();
+    if (!sv || sv.indexOf('_') < 0) return '';
+    if (catalog.skinToItemId[sv]) return sv;
+    var skinModels = Object.keys(catalog.skinToItemId);
+    for (var i = 0; i < skinModels.length; i++) {
+      var sm = skinModels[i];
+      var idx = sv.indexOf(sm);
+      if (idx < 0) continue;
+      var beforeCh = idx > 0 ? sv.charAt(idx - 1) : '';
+      var afterPos = idx + sm.length;
+      var afterCh = afterPos < sv.length ? sv.charAt(afterPos) : '';
+      var beforeOk = !beforeCh || !/[0-9]/.test(beforeCh);
+      var afterOk = !afterCh || !/[0-9]/.test(afterCh);
+      if (beforeOk && afterOk) return sm;
+    }
+    return '';
+  }
+
+  function findEmbeddedSkinModelInRow(row) {
+    if (!row || typeof row !== 'object') return '';
+    var ks = Object.keys(row);
+    for (var i = 0; i < ks.length; i++) {
+      var v = row[ks[i]];
+      if (typeof v !== 'string') continue;
+      var sm = matchSkinModelInString(v);
+      if (sm) return sm;
+    }
+    return '';
+  }
+
+  function isSkinItemOrModelUnowned(skinItemId, skinModelId) {
+    if (skinItemId) return !state.realOwnedLookup[skinItemId];
+    if (skinModelId) {
+      var mappedItem = catalog.skinToItemId[skinModelId] || '';
+      if (mappedItem) return !state.realOwnedLookup[mappedItem];
+      if (catalog.skinById[skinModelId]) return !state.realOwnedLookup[skinModelId];
+    }
+    return false;
+  }
+
   function isRowLinkedToUnownedSkin(tableName, row) {
     if (!isActiveAllowed() || !row || typeof row !== 'object') return false;
-    if (tableName !== 'town_story_visit' && tableName !== 'town_normal_visit' && tableName !== 'char_messenger_condition') {
-      return false;
-    }
+    if (!isAssetFilterCandidateTable(tableName)) return false;
+
+    var resolvedItemId = '';
+    var resolvedModelId = '';
+
     var linkedSkinModel = row.link_combatant_skin_model_id;
-    if (linkedSkinModel !== undefined && linkedSkinModel !== null && String(linkedSkinModel).trim() !== '') {
-      var modelKey = String(linkedSkinModel).trim();
-      var mappedItemId = catalog.skinToItemId[modelKey] || '';
-      if (mappedItemId) return !state.realOwnedLookup[mappedItemId];
-      if (catalog.skinById[modelKey]) return !state.realOwnedLookup[modelKey];
+    if (linkedSkinModel !== undefined && linkedSkinModel !== null && String(linkedSkinModel).trim() !== '' && String(linkedSkinModel).trim() !== 'none') {
+      resolvedModelId = String(linkedSkinModel).trim();
+      resolvedItemId = catalog.skinToItemId[resolvedModelId] || '';
     }
-    var ref = findSkinRefInRow(row);
-    if (!ref || !ref.skinItemId) return false;
-    return !state.realOwnedLookup[ref.skinItemId];
+
+    if (!resolvedItemId && !resolvedModelId) {
+      var ref = findSkinRefInRow(row);
+      if (ref && (ref.skinItemId || ref.skinModelId)) {
+        resolvedItemId = ref.skinItemId || '';
+        resolvedModelId = ref.skinModelId || '';
+      }
+    }
+
+    if (!resolvedItemId && !resolvedModelId && EMBED_SKIN_TABLE_RE.test(tableName)) {
+      var embModel = findEmbeddedSkinModelInRow(row);
+      if (embModel) {
+        resolvedModelId = embModel;
+        resolvedItemId = catalog.skinToItemId[embModel] || '';
+      }
+    }
+
+    if (!resolvedItemId && !resolvedModelId) return false;
+
+    state.dynamicSkinLinkedTables[tableName] = 1;
+    var rowId = row.id !== undefined ? row.id : row._key;
+    if (rowId !== undefined && rowId !== null && rowId !== '') {
+      state.skinLinkedAssetIndex[String(rowId)] = {
+        table: tableName,
+        skinItemId: resolvedItemId,
+        skinModelId: resolvedModelId
+      };
+    }
+
+    return isSkinItemOrModelUnowned(resolvedItemId, resolvedModelId);
+  }
+
+  function shouldHideRowRatherThanLock(tableName, row) {
+    if (tableName === 'town_normal_visit') return true;
+    return !hasConditionField(row);
   }
 
   function lockRowConditionCopy(row) {
@@ -928,9 +1052,11 @@
       var r = rows[i];
       if (r && isRowLinkedToUnownedSkin(tb, r)) {
         changed = true;
-        if (isVisitNormal) {
-          state.filteredVisitRowCount++;
+        if (shouldHideRowRatherThanLock(tb, r)) {
+          if (isVisitNormal) state.filteredVisitRowCount++;
+          else state.filteredAssetRowCount++;
         } else {
+          if (!isVisitNormal) state.filteredAssetRowCount++;
           out.push(lockRowConditionCopy(r));
         }
       } else {
@@ -948,13 +1074,16 @@
     if (typeof db.get === 'function' && !db.get.__suExcursionFilter) {
       var origGet = db.get;
       var wGet = function (table, key) {
-        var row = origGet.apply(this, arguments);
         var tb = String(table);
+        recordObservedAssetTable(tb);
+        var row = origGet.apply(this, arguments);
         if (row && isRowLinkedToUnownedSkin(tb, row)) {
-          if (tb === 'town_normal_visit') {
-            state.filteredVisitRowCount++;
+          if (shouldHideRowRatherThanLock(tb, row)) {
+            if (tb === 'town_normal_visit') state.filteredVisitRowCount++;
+            else state.filteredAssetRowCount++;
             return undefined;
           }
+          if (tb !== 'town_normal_visit') state.filteredAssetRowCount++;
           return lockRowConditionCopy(row);
         }
         return row;
@@ -966,9 +1095,10 @@
     if (typeof db.getAllRows === 'function' && !db.getAllRows.__suExcursionFilter) {
       var origAll = db.getAllRows;
       var wAll = function (table) {
-        var rows = origAll.apply(this, arguments);
         var tb = String(table);
-        if (!Array.isArray(rows) || (tb !== 'town_story_visit' && tb !== 'town_normal_visit' && tb !== 'char_messenger_condition')) {
+        recordObservedAssetTable(tb);
+        var rows = origAll.apply(this, arguments);
+        if (!Array.isArray(rows) || !isAssetFilterCandidateTable(tb)) {
           return rows;
         }
         return filterExcursionRowList(tb, rows);
@@ -980,9 +1110,10 @@
     if (typeof db.getArrayByKey === 'function' && !db.getArrayByKey.__suExcursionFilter) {
       var origArrByKey = db.getArrayByKey;
       var wArrByKey = function (table) {
-        var rows = origArrByKey.apply(this, arguments);
         var tb = String(table);
-        if (!Array.isArray(rows) || (tb !== 'town_story_visit' && tb !== 'town_normal_visit' && tb !== 'char_messenger_condition')) {
+        recordObservedAssetTable(tb);
+        var rows = origArrByKey.apply(this, arguments);
+        if (!Array.isArray(rows) || !isAssetFilterCandidateTable(tb)) {
           return rows;
         }
         return filterExcursionRowList(tb, rows);
@@ -995,15 +1126,18 @@
       var origForEach = db.forEachRow;
       var wForEach = function (table, cb) {
         var tb = String(table);
-        if (typeof cb !== 'function' || (tb !== 'town_story_visit' && tb !== 'town_normal_visit' && tb !== 'char_messenger_condition')) {
+        recordObservedAssetTable(tb);
+        if (typeof cb !== 'function' || !isAssetFilterCandidateTable(tb)) {
           return origForEach.apply(this, arguments);
         }
         return origForEach.call(this, table, function (row, key) {
           if (row && isRowLinkedToUnownedSkin(tb, row)) {
-            if (tb === 'town_normal_visit') {
-              state.filteredVisitRowCount++;
+            if (shouldHideRowRatherThanLock(tb, row)) {
+              if (tb === 'town_normal_visit') state.filteredVisitRowCount++;
+              else state.filteredAssetRowCount++;
               return;
             }
+            if (tb !== 'town_normal_visit') state.filteredAssetRowCount++;
             return cb(lockRowConditionCopy(row), key);
           }
           return cb(row, key);
@@ -1017,14 +1151,16 @@
       var origFind = db.find;
       var wFind = function (table, pred) {
         var tb = String(table);
-        if (tb !== 'town_story_visit' && tb !== 'town_normal_visit' && tb !== 'char_messenger_condition') {
+        recordObservedAssetTable(tb);
+        if (!isAssetFilterCandidateTable(tb)) {
           return origFind.apply(this, arguments);
         }
         var res;
         if (typeof pred === 'function') {
           res = origFind.call(this, table, function (row, key) {
-            if (row && tb === 'town_normal_visit' && isRowLinkedToUnownedSkin(tb, row)) {
-              state.filteredVisitRowCount++;
+            if (row && isRowLinkedToUnownedSkin(tb, row) && shouldHideRowRatherThanLock(tb, row)) {
+              if (tb === 'town_normal_visit') state.filteredVisitRowCount++;
+              else state.filteredAssetRowCount++;
               return false;
             }
             return pred(row, key);
@@ -1033,10 +1169,12 @@
           res = origFind.apply(this, arguments);
         }
         if (res && isRowLinkedToUnownedSkin(tb, res)) {
-          if (tb === 'town_normal_visit') {
-            state.filteredVisitRowCount++;
+          if (shouldHideRowRatherThanLock(tb, res)) {
+            if (tb === 'town_normal_visit') state.filteredVisitRowCount++;
+            else state.filteredAssetRowCount++;
             return undefined;
           }
+          if (tb !== 'town_normal_visit') state.filteredAssetRowCount++;
           return lockRowConditionCopy(res);
         }
         return res;
@@ -1230,7 +1368,11 @@
       'char_story', 'char_talk', 'char_episode', 'char_voice', 'char_profile',
       'char_friendship', 'char_lobby', 'char_illust', 'char_cutin',
       'story_condition', 'story_unlock', 'story_group', 'story_episode',
-      'lobby_setting', 'lobby_illust', 'profile_portrait', 'profile_icon',
+      'lobby_setting', 'lobby_illust', 'lobby_bg', 'lobby_background', 'lobby_cutin', 'lobby_character',
+      'profile_portrait', 'profile_icon', 'profile_outline', 'profile_title', 'profile_honor', 'profile_asset',
+      'business_card_portrait', 'business_card_outline', 'business_card_title', 'business_card_style', 'business_card_medal',
+      'account_profile_portrait', 'account_profile_outline', 'account_profile_title', 'account_profile_honor',
+      'user_portrait', 'user_profile', 'portrait',
       'achievement', 'mission', 'quest', 'archive_story', 'archive_char'
     ];
     for (var fi = 0; fi < fallbackNames.length; fi++) addName(fallbackNames[fi]);
@@ -1479,6 +1621,9 @@
       messengerUtilSnippets: messengerUtilSnippets,
       messengerResIndexSnippets: messengerResIndexSnippets,
       messengerCmds: messengerCmds,
+      seenAssetTables: Object.keys(state.seenAssetTables),
+      dynamicSkinLinkedTables: Object.keys(state.dynamicSkinLinkedTables),
+      skinLinkedAssetCount: Object.keys(state.skinLinkedAssetIndex).length,
       dbSurface: collectMemberSurface(db, true),
       dbMethodSnippets: dbMethodSnippets
     };
@@ -1599,6 +1744,58 @@
     return false;
   }
 
+  function findUnownedSkinReasonInValue(val, depth) {
+    if (val === null || val === undefined || depth > 4) return '';
+    if (typeof val === 'string' || typeof val === 'number') {
+      var sv = String(val).trim();
+      if (!sv) return '';
+      var assetEnt = state.skinLinkedAssetIndex[sv];
+      if (assetEnt && isSkinItemOrModelUnowned(assetEnt.skinItemId, assetEnt.skinModelId)) {
+        return 'asset:' + assetEnt.table + ':' + sv + '->' + (assetEnt.skinItemId || assetEnt.skinModelId);
+      }
+      if (catalog.skinToItemId[sv] && !state.realOwnedLookup[catalog.skinToItemId[sv]]) {
+        return 'skinModel:' + sv;
+      }
+      if ((catalog.charSkinItemIds[sv] || catalog.cardSkinItemIds[sv]) && !state.realOwnedLookup[sv]) {
+        return 'skinItem:' + sv;
+      }
+      if (typeof val === 'string') {
+        var embModel = matchSkinModelInString(sv);
+        if (embModel && !state.realOwnedLookup[catalog.skinToItemId[embModel]]) {
+          return 'embeddedSkinModel:' + embModel + ' in ' + sv;
+        }
+      }
+      return '';
+    }
+    if (Array.isArray(val)) {
+      for (var i = 0; i < val.length && i < 64; i++) {
+        var r1 = findUnownedSkinReasonInValue(val[i], depth + 1);
+        if (r1) return r1;
+      }
+      return '';
+    }
+    if (typeof val === 'object') {
+      var ks = Object.keys(val);
+      for (var j = 0; j < ks.length && j < 48; j++) {
+        if (ks[j] === 'cmd') continue;
+        var r2 = findUnownedSkinReasonInValue(val[ks[j]], depth + 1);
+        if (r2) return r2;
+      }
+    }
+    return '';
+  }
+
+  function matchBlockedAssetCommand(cmd, params) {
+    if (!isActiveAllowed()) return '';
+    var c = String(cmd || '');
+    var p = params && typeof params === 'object' ? params : {};
+    var sub = p.cmd !== undefined ? String(p.cmd) : '';
+    var isTarget = (c === 'business_card' && PROFILE_WRITE_SUBCMD_RE.test(sub)) ||
+      (c === 'lobby' && sub === 'apply_lobby_setting');
+    if (!isTarget) return '';
+    return findUnownedSkinReasonInValue(p, 0);
+  }
+
   function matchBlockedExcursionCommand(cmd, params) {
     if (!isActiveAllowed()) return false;
     var c = String(cmd || '');
@@ -1621,6 +1818,58 @@
       }
     }
     return false;
+  }
+
+  function findUnownedSkinReasonInValue(val, depth) {
+    if (val === null || val === undefined || depth > 4) return '';
+    if (typeof val === 'string' || typeof val === 'number') {
+      var sv = String(val).trim();
+      if (!sv) return '';
+      var assetEnt = state.skinLinkedAssetIndex[sv];
+      if (assetEnt && isSkinItemOrModelUnowned(assetEnt.skinItemId, assetEnt.skinModelId)) {
+        return 'asset:' + assetEnt.table + ':' + sv + '->' + (assetEnt.skinItemId || assetEnt.skinModelId);
+      }
+      if (catalog.skinToItemId[sv] && !state.realOwnedLookup[catalog.skinToItemId[sv]]) {
+        return 'skinModel:' + sv;
+      }
+      if ((catalog.charSkinItemIds[sv] || catalog.cardSkinItemIds[sv]) && !state.realOwnedLookup[sv]) {
+        return 'skinItem:' + sv;
+      }
+      if (typeof val === 'string') {
+        var embModel = matchSkinModelInString(sv);
+        if (embModel && !state.realOwnedLookup[catalog.skinToItemId[embModel]]) {
+          return 'embeddedSkinModel:' + embModel + ' in ' + sv;
+        }
+      }
+      return '';
+    }
+    if (Array.isArray(val)) {
+      for (var i = 0; i < val.length && i < 64; i++) {
+        var r1 = findUnownedSkinReasonInValue(val[i], depth + 1);
+        if (r1) return r1;
+      }
+      return '';
+    }
+    if (typeof val === 'object') {
+      var ks = Object.keys(val);
+      for (var j = 0; j < ks.length && j < 48; j++) {
+        if (ks[j] === 'cmd') continue;
+        var r2 = findUnownedSkinReasonInValue(val[ks[j]], depth + 1);
+        if (r2) return r2;
+      }
+    }
+    return '';
+  }
+
+  function matchBlockedAssetCommand(cmd, params) {
+    if (!isActiveAllowed()) return '';
+    var c = String(cmd || '');
+    var p = params && typeof params === 'object' ? params : {};
+    var sub = p.cmd !== undefined ? String(p.cmd) : '';
+    var isTarget = (c === 'business_card' && PROFILE_WRITE_SUBCMD_RE.test(sub)) ||
+      (c === 'lobby' && sub === 'apply_lobby_setting');
+    if (!isTarget) return '';
+    return findUnownedSkinReasonInValue(p, 0);
   }
 
   function matchBlockedSkinCommand(cmd, params) {
@@ -1662,6 +1911,58 @@
       } catch (_e) {}
     }
     return false;
+  }
+
+  function findUnownedSkinReasonInValue(val, depth) {
+    if (val === null || val === undefined || depth > 4) return '';
+    if (typeof val === 'string' || typeof val === 'number') {
+      var sv = String(val).trim();
+      if (!sv) return '';
+      var assetEnt = state.skinLinkedAssetIndex[sv];
+      if (assetEnt && isSkinItemOrModelUnowned(assetEnt.skinItemId, assetEnt.skinModelId)) {
+        return 'asset:' + assetEnt.table + ':' + sv + '->' + (assetEnt.skinItemId || assetEnt.skinModelId);
+      }
+      if (catalog.skinToItemId[sv] && !state.realOwnedLookup[catalog.skinToItemId[sv]]) {
+        return 'skinModel:' + sv;
+      }
+      if ((catalog.charSkinItemIds[sv] || catalog.cardSkinItemIds[sv]) && !state.realOwnedLookup[sv]) {
+        return 'skinItem:' + sv;
+      }
+      if (typeof val === 'string') {
+        var embModel = matchSkinModelInString(sv);
+        if (embModel && !state.realOwnedLookup[catalog.skinToItemId[embModel]]) {
+          return 'embeddedSkinModel:' + embModel + ' in ' + sv;
+        }
+      }
+      return '';
+    }
+    if (Array.isArray(val)) {
+      for (var i = 0; i < val.length && i < 64; i++) {
+        var r1 = findUnownedSkinReasonInValue(val[i], depth + 1);
+        if (r1) return r1;
+      }
+      return '';
+    }
+    if (typeof val === 'object') {
+      var ks = Object.keys(val);
+      for (var j = 0; j < ks.length && j < 48; j++) {
+        if (ks[j] === 'cmd') continue;
+        var r2 = findUnownedSkinReasonInValue(val[ks[j]], depth + 1);
+        if (r2) return r2;
+      }
+    }
+    return '';
+  }
+
+  function matchBlockedAssetCommand(cmd, params) {
+    if (!isActiveAllowed()) return '';
+    var c = String(cmd || '');
+    var p = params && typeof params === 'object' ? params : {};
+    var sub = p.cmd !== undefined ? String(p.cmd) : '';
+    var isTarget = (c === 'business_card' && PROFILE_WRITE_SUBCMD_RE.test(sub)) ||
+      (c === 'lobby' && sub === 'apply_lobby_setting');
+    if (!isTarget) return '';
+    return findUnownedSkinReasonInValue(p, 0);
   }
 
   function buildFakeLocalResponse(cmd, params, intent) {
@@ -2042,6 +2343,13 @@
         state.blockedExcursionCount++;
         log('BLOCKED-EXCURSION [' + label + '] cmd=' + cmd + ' sub=' + subCmd + ' params=' + safeStringify(params, 260));
         return resolveFakeAsync(cmd, params, handle, arguments, { res: 'err', message: 'locked_unowned_skin', local_skin_unlocker: true });
+      }
+
+      var assetBlockReason = matchBlockedAssetCommand(cmd, params);
+      if (assetBlockReason) {
+        state.blockedAssetCount++;
+        log('BLOCKED-UNOWNED-ASSET [' + label + '] cmd=' + cmd + ' sub=' + subCmd + ' reason=' + assetBlockReason + ' params=' + safeStringify(params, 260));
+        return resolveFakeAsync(cmd, params, handle, arguments, { res: 'err', message: 'locked_unowned_skin_asset', local_skin_unlocker: true });
       }
 
       if (isActiveAllowed() && matchBlockedSkinCommand(cmd, params)) {
@@ -2719,7 +3027,12 @@
         unownedSkinItemIds: state.unownedSkinItemIds,
         blockedVisitCount: Object.keys(state.blockedVisitIds).length,
         blockedExcursionCount: state.blockedExcursionCount,
+        blockedAssetCount: state.blockedAssetCount,
         filteredVisitRowCount: state.filteredVisitRowCount,
+        filteredAssetRowCount: state.filteredAssetRowCount,
+        seenAssetTables: Object.keys(state.seenAssetTables),
+        dynamicSkinLinkedTables: Object.keys(state.dynamicSkinLinkedTables),
+        skinLinkedAssetCount: Object.keys(state.skinLinkedAssetIndex).length,
         injectedSkinItemsCount: state.injectedSkinItemsCount,
         blockedCount: state.blockedCount,
         hydratedFromSync: state.hydratedFromSync,
@@ -2747,4 +3060,4 @@
 
   log('READY version=' + state.version + ' probe_mode=' + opts.probe_mode + ' active_unlock=' + opts.active_unlock + ' log_all=' + opts.log_all_netquery);
 })();
-/* ==== SKINUNLOCKER-END 0.8.0-beta ==== */
+/* ==== SKINUNLOCKER-END 0.8.1-beta ==== */
