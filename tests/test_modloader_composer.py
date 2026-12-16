@@ -165,11 +165,17 @@ class TestModloaderComposer(unittest.TestCase):
             tuple(opt.key for opt in manifest.options),
             ("probe_mode", "active_unlock", "log_all_netquery"),
         )
+        defaults = {opt.key: opt.default for opt in manifest.options}
+        self.assertEqual(
+            defaults,
+            {"probe_mode": False, "active_unlock": True, "log_all_netquery": False},
+        )
 
         speedmod_manifest = next(m for m in manifests if m.id == "speedmod")
         for opts in (
+            {},
             {"probe_mode": True, "active_unlock": False, "log_all_netquery": True},
-            {"probe_mode": False, "active_unlock": True, "log_all_netquery": True},
+            {"probe_mode": False, "active_unlock": True, "log_all_netquery": False},
         ):
             states = {
                 "speedmod": {"enabled": True},
@@ -180,6 +186,11 @@ class TestModloaderComposer(unittest.TestCase):
             self.assertEqual(loaded, ["speedmod", "skinunlocker"])
             self.assertIn("MOD-BEGIN skinunlocker", composed)
             self.assertIn("skin_unlocker_config.json", composed)
+            self.assertIn("bindActiveUser", composed)
+            self.assertIn("equip_info", composed)
+            self.assertNotIn("__SKIN_TABLE__", composed)
+            self.assertNotIn("/* __INJECT_T2S_DICT__ */", composed)
+            self.assertNotIn("@V@", composed)
             ok_py, err_py = validate_js_source(composed)
             self.assertTrue(ok_py, err_py)
             if shutil.which("node"):

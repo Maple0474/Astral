@@ -1,13 +1,14 @@
-/* ==== SKINUNLOCKER-BEGIN 0.7.0-alpha ==== */
-/* Experimental Strategy-2 SkinUnlocker:
- *   1. Probe mode (probe_mode=true): 100% read-only DB catalog, symbol, and NetQuery capture.
- *   2. Active mode (!probe_mode && active_unlock):
+/* ==== SKINUNLOCKER-BEGIN 0.8.0-beta ==== */
+/* Strategy-2 SkinUnlocker:
+ *   1. Active mode (!probe_mode && active_unlock, default ON):
  *      - Fail-closed gate: requires Network.prototype.query + NetQueryHandle.prototype.oncomplete hooked.
+ *      - Per-account persistence keyed by user_id in skin_unlocker_config.json (v2).
  *      - Injects synthetic ITEM_CHAR_SKIN / ITEM_CARD_SKIN ownership on item/get_item_list.
- *      - Excursion / Visit isolation: locks unowned skin-exclusive visits/messengers and blocks unowned visit RPCs.
+ *      - Excursion / Visit isolation: filters unowned skin-exclusive town_normal_visit rows and blocks unowned visit RPCs.
  *      - Intercepts character/set_char_skin & card_skin/(un)equip_card_skin RPCs locally (including vanilla unequip).
- *      - Hydrates load/user characters & top-level skin state and overrides CharacterModel / CombatantSkinUtil / CardSkinUtil.
+ *      - Hydrates load/user equipped_skins & card_skin_equip_entities[char].equip_info and overrides CharacterModel / CombatantSkinUtil / CardSkinUtil.
  *      - Gates battle model overrides strictly to battle-capable skins (Deluxe/Special or model_data/<skin>.srcs).
+ *   2. Probe mode (probe_mode=true): 100% read-only DB catalog, symbol, and NetQuery capture.
  */
 (function () {
   'use strict';
@@ -17,7 +18,7 @@
   G.__CZN_SKINUNLOCKER_INSTALLED__ = true;
 
   var MOD_ID = 'skinunlocker';
-  var VERSION = '0.7.0-alpha';
+  var VERSION = '0.8.0-beta';
   var CONFIG_FILE = 'skin_unlocker_config.json';
   var CATALOG_FILE = 'skin_unlocker_catalog.json';
   var SYMBOLS_FILE = 'skin_unlocker_symbols.json';
@@ -41,10 +42,14 @@
 
   var rawOpts = (G.__CZN_MOD_OPTIONS__ && G.__CZN_MOD_OPTIONS__[MOD_ID]) || {};
   var opts = {
-    probe_mode: rawOpts.probe_mode !== undefined ? !!rawOpts.probe_mode : true,
-    active_unlock: rawOpts.active_unlock !== undefined ? !!rawOpts.active_unlock : false,
-    log_all_netquery: rawOpts.log_all_netquery !== undefined ? !!rawOpts.log_all_netquery : true
+    probe_mode: rawOpts.probe_mode !== undefined ? !!rawOpts.probe_mode : false,
+    active_unlock: rawOpts.active_unlock !== undefined ? !!rawOpts.active_unlock : true,
+    log_all_netquery: rawOpts.log_all_netquery !== undefined ? !!rawOpts.log_all_netquery : false
   };
+
+  function isVerboseLog() {
+    return !!(opts.probe_mode || opts.log_all_netquery);
+  }
 
   var state = {
     version: VERSION,
@@ -83,6 +88,7 @@
     battleSkinCache: {},
     liveEquippedSkinsRef: null,
     serverEquippedSkins: {},
+    liveCardSkinEntitiesRef: null,
     liveCharRefs: {},
     liveCharDefaults: {},
     uiContext: {
@@ -114,13 +120,15 @@
   };
 
   var localCfg = {
-    version: 1,
+    version: 2,
+    users: {},
     charSkins: {},
     cardSkins: {},
     customRules: {
       blockCmdPatterns: [],
       ownershipTargets: []
     },
+    legacy: null,
     updatedAt: 0
   };
 
@@ -240,46 +248,158 @@
     }
   }
 
-  function normalizeConfigObj(raw) {
-    var src = raw && typeof raw === 'object' ? raw : {};
-    var rules = src.customRules && typeof src.customRules === 'object' ? src.customRules : {};
-    var cleanCharSkins = {};
-    if (src.charSkins && typeof src.charSkins === 'object') {
-      var cks = Object.keys(src.charSkins);
-      for (var i = 0; i < cks.length; i++) {
-        var k = cks[i];
-        var v = src.charSkins[k];
-        if (Number(k) >= 1000 && v) cleanCharSkins[k] = String(v);
-      }
+  function sanitizeCharSkinsMap(rawMap) {
+    var clean = {};
+    if (!rawMap || typeof rawMap !== 'object' || Array.isArray(rawMap)) return clean;
+    var cks = Object.keys(rawMap);
+    for (var i = 0; i < cks.length; i++) {
+      var k = cks[i];
+      var v = rawMap[k];
+      if (Number(k) >= 1000 && v) clean[k] = String(v);
     }
+    return clean;
+  }
+
+  function sanitizeCardSkinsMap(rawMap) {
+    var clean = {};
+    if (!rawMap || typeof rawMap !== 'object' || Array.isArray(rawMap)) return clean;
+    var cks = Object.keys(rawMap);
+    for (var i = 0; i < cks.length; i++) {
+      var k = cks[i];
+      var v = rawMap[k];
+      if (k && v && String(v) !== '0') clean[String(k)] = String(v);
+    }
+    return clean;
+  }
+
+  function normalizeUserBucket(raw) {
+    var src = raw && typeof raw === 'object' ? raw : {};
     return {
-      version: 1,
-      charSkins: cleanCharSkins,
-      cardSkins: src.cardSkins && typeof src.cardSkins === 'object' ? src.cardSkins : {},
-      customRules: {
-        blockCmdPatterns: Array.isArray(rules.blockCmdPatterns) ? rules.blockCmdPatterns : [],
-        ownershipTargets: Array.isArray(rules.ownershipTargets) ? rules.ownershipTargets : []
-      },
+      charSkins: sanitizeCharSkinsMap(src.charSkins),
+      cardSkins: sanitizeCardSkinsMap(src.cardSkins),
       updatedAt: Number(src.updatedAt) || 0
     };
   }
 
+  function normalizeConfigObj(raw) {
+    var src = raw && typeof raw === 'object' ? raw : {};
+    var rules = src.customRules && typeof src.customRules === 'object' ? src.customRules : {};
+    var users = {};
+    var legacy = null;
+
+    if (src.users && typeof src.users === 'object' && !Array.isArray(src.users)) {
+      var uids = Object.keys(src.users);
+      for (var i = 0; i < uids.length; i++) {
+        var uid = String(uids[i]).trim();
+        if (!uid) continue;
+        users[uid] = normalizeUserBucket(src.users[uid]);
+      }
+      if (src.legacy && typeof src.legacy === 'object') {
+        legacy = {
+          charSkins: sanitizeCharSkinsMap(src.legacy.charSkins),
+          cardSkins: sanitizeCardSkinsMap(src.legacy.cardSkins)
+        };
+      }
+    } else {
+      var legacyChars = sanitizeCharSkinsMap(src.charSkins);
+      var legacyCards = sanitizeCardSkinsMap(src.cardSkins);
+      if (Object.keys(legacyChars).length > 0 || Object.keys(legacyCards).length > 0) {
+        legacy = { charSkins: legacyChars, cardSkins: legacyCards };
+      }
+    }
+
+    return {
+      version: 2,
+      users: users,
+      charSkins: {},
+      cardSkins: {},
+      customRules: {
+        blockCmdPatterns: Array.isArray(rules.blockCmdPatterns) ? rules.blockCmdPatterns : [],
+        ownershipTargets: Array.isArray(rules.ownershipTargets) ? rules.ownershipTargets : []
+      },
+      legacy: legacy,
+      updatedAt: Number(src.updatedAt) || 0
+    };
+  }
+
+  function ensureUserBucket(uid) {
+    var key = String(uid || '').trim();
+    if (!key) return null;
+    if (!localCfg.users[key] || typeof localCfg.users[key] !== 'object') {
+      localCfg.users[key] = { charSkins: {}, cardSkins: {}, updatedAt: 0 };
+    }
+    return localCfg.users[key];
+  }
+
+  function bindActiveUser(uid) {
+    var key = String(uid || '').trim();
+    if (!key || key === '0') return false;
+    var prevUid = state.userId;
+    if (prevUid === key && localCfg.users[key] && localCfg.charSkins === localCfg.users[key].charSkins && localCfg.cardSkins === localCfg.users[key].cardSkins) {
+      return false;
+    }
+    if (prevUid && prevUid !== key) {
+      state.liveCharRefs = {};
+      state.liveCharDefaults = {};
+      state.serverEquippedSkins = {};
+      state.liveEquippedSkinsRef = null;
+      state.liveCardSkinEntitiesRef = null;
+      state.realOwnedSkinItems = [];
+      state.realOwnedLookup = {};
+      state.blockedVisitIds = {};
+      state.loggedLoadUserKeys = false;
+      state.loggedCharParentKeys = {};
+    }
+    state.userId = key;
+    var bucket = ensureUserBucket(key);
+    localCfg.charSkins = bucket.charSkins;
+    localCfg.cardSkins = bucket.cardSkins;
+    log('CFG bound userId=' + key + ' chars=' + Object.keys(bucket.charSkins).length + ' cards=' + Object.keys(bucket.cardSkins).length);
+    return true;
+  }
+
   function saveConfig() {
-    localCfg.updatedAt = Date.now();
-    return writeTextFile(CONFIG_FILE, JSON.stringify(localCfg, null, 2));
+    var now = Date.now();
+    localCfg.updatedAt = now;
+    if (state.userId && localCfg.users[state.userId]) {
+      localCfg.users[state.userId].updatedAt = now;
+    }
+    var payload = {
+      version: 2,
+      users: localCfg.users,
+      customRules: localCfg.customRules,
+      updatedAt: now
+    };
+    if (localCfg.legacy) {
+      payload.legacy = localCfg.legacy;
+    }
+    return writeTextFile(CONFIG_FILE, JSON.stringify(payload, null, 2));
   }
 
   function reloadConfig() {
     var txt = readTextFile(CONFIG_FILE);
     if (!txt) {
       localCfg = normalizeConfigObj(null);
+      if (state.userId) {
+        var b0 = ensureUserBucket(state.userId);
+        localCfg.charSkins = b0.charSkins;
+        localCfg.cardSkins = b0.cardSkins;
+      }
       saveConfig();
-      log('CFG initialized default ' + CONFIG_FILE);
+      log('CFG initialized default ' + CONFIG_FILE + ' (v2 per-user)');
       return localCfg;
     }
     try {
-      localCfg = normalizeConfigObj(JSON.parse(txt));
-      log('CFG loaded chars=' + Object.keys(localCfg.charSkins).length + ' cards=' + Object.keys(localCfg.cardSkins).length);
+      var parsed = JSON.parse(txt);
+      var wasV1 = !(parsed && parsed.users && typeof parsed.users === 'object');
+      localCfg = normalizeConfigObj(parsed);
+      if (state.userId) {
+        var b = ensureUserBucket(state.userId);
+        localCfg.charSkins = b.charSkins;
+        localCfg.cardSkins = b.cardSkins;
+      }
+      log('CFG loaded users=' + Object.keys(localCfg.users).length + (wasV1 ? ' (upgraded v1->v2)' : ''));
+      if (wasV1) saveConfig();
     } catch (e) {
       log('CFG parse failed (' + safeType(e) + '), keeping in-memory config');
     }
@@ -287,14 +407,32 @@
   }
 
   function clearLocal() {
-    localCfg.charSkins = {};
-    localCfg.cardSkins = {};
+    if (state.userId && localCfg.users[state.userId]) {
+      localCfg.users[state.userId].charSkins = {};
+      localCfg.users[state.userId].cardSkins = {};
+      localCfg.charSkins = localCfg.users[state.userId].charSkins;
+      localCfg.cardSkins = localCfg.users[state.userId].cardSkins;
+    } else {
+      localCfg.charSkins = {};
+      localCfg.cardSkins = {};
+    }
+    if (state.liveEquippedSkinsRef && typeof state.liveEquippedSkinsRef === 'object') {
+      var eqKeys = Object.keys(state.liveEquippedSkinsRef);
+      for (var ei = 0; ei < eqKeys.length; ei++) {
+        var ek = eqKeys[ei];
+        if (state.serverEquippedSkins && Object.prototype.hasOwnProperty.call(state.serverEquippedSkins, ek)) {
+          state.liveEquippedSkinsRef[ek] = state.serverEquippedSkins[ek];
+        } else {
+          delete state.liveEquippedSkinsRef[ek];
+        }
+      }
+    }
     saveConfig();
     var cids = Object.keys(state.liveCharRefs);
     for (var i = 0; i < cids.length; i++) {
       applyLocalCharSkinToLiveObjects(cids[i], '', '');
     }
-    log('CFG cleared local charSkins/cardSkins');
+    log('CFG cleared local charSkins/cardSkins for userId=' + (state.userId || 'unbound'));
     return true;
   }
 
@@ -375,14 +513,72 @@
     return true;
   }
 
+  function resolveCardSkinCharBaseId(cardSkinId) {
+    var sid = String(cardSkinId || '').trim();
+    if (!sid) return '';
+    var row = catalog.cardSkinById[sid];
+    if (!row && refs.db && typeof refs.db.get === 'function') {
+      try {
+        row = refs.db.get('card_skin', isNaN(Number(sid)) ? sid : Number(sid));
+      } catch (_e) {}
+    }
+    if (row && row.link_char_base_id !== undefined && row.link_char_base_id !== null) {
+      return String(row.link_char_base_id);
+    }
+    return '';
+  }
+
+  function syncCardSkinToLiveEntities(cardId, cardSkinId) {
+    var entities = state.liveCardSkinEntitiesRef;
+    if (!entities || typeof entities !== 'object') return false;
+    var key = String(cardId || '').trim();
+    if (!key) return false;
+    var val = cardSkinId === undefined || cardSkinId === null ? '' : String(cardSkinId).trim();
+
+    if (!val || val === '0' || val === 'none' || val === 'default') {
+      var eKeys = Object.keys(entities);
+      var removed = false;
+      for (var i = 0; i < eKeys.length; i++) {
+        var ent = entities[eKeys[i]];
+        if (ent && typeof ent === 'object' && ent.equip_info && typeof ent.equip_info === 'object') {
+          if (Object.prototype.hasOwnProperty.call(ent.equip_info, key)) {
+            delete ent.equip_info[key];
+            removed = true;
+          }
+        }
+      }
+      return removed;
+    }
+
+    var charBaseId = resolveCardSkinCharBaseId(val);
+    if (!charBaseId) return false;
+    var targetEnt = entities[charBaseId];
+    if (!targetEnt || typeof targetEnt !== 'object') {
+      targetEnt = {
+        user_id: state.userId || '0',
+        char_base_id: isNaN(Number(charBaseId)) ? charBaseId : Number(charBaseId),
+        equip_info: {},
+        version: 0
+      };
+      entities[charBaseId] = targetEnt;
+    }
+    if (!targetEnt.equip_info || typeof targetEnt.equip_info !== 'object') {
+      targetEnt.equip_info = {};
+    }
+    targetEnt.equip_info[key] = isNaN(Number(val)) ? val : Number(val);
+    return true;
+  }
+
   function setCardSkin(cardId, cardSkinId) {
     if (cardId === undefined || cardId === null || cardId === '') return false;
     var key = String(cardId);
     var val = cardSkinId === undefined || cardSkinId === null ? '' : String(cardSkinId).trim();
     if (!val || val === '0' || val === 'none' || val === 'default') {
       delete localCfg.cardSkins[key];
+      syncCardSkinToLiveEntities(key, '');
     } else {
       localCfg.cardSkins[key] = val;
+      syncCardSkinToLiveEntities(key, val);
     }
     saveConfig();
     return true;
@@ -996,7 +1192,9 @@
     state.dbReady = true;
     state.catalogSummary = summary;
     recomputeBlockedVisits();
-    writeTextFile(CATALOG_FILE, JSON.stringify(catalog, null, 2));
+    if (isVerboseLog()) {
+      writeTextFile(CATALOG_FILE, JSON.stringify(catalog, null, 2));
+    }
     log('DB scanned skin tables: ' + JSON.stringify(summary) +
       ' charSkinItems=' + Object.keys(catalog.charSkinItemIds).length +
       ' cardSkinItems=' + Object.keys(catalog.cardSkinItemIds).length +
@@ -1186,12 +1384,28 @@
       value: {}
     };
     if (cmd === 'card_skin' || sub === 'equip_card_skin' || sub === 'unequip_card_skin') {
-      var ent = {};
-      var cardKeys = Object.keys(localCfg.cardSkins);
-      for (var i = 0; i < cardKeys.length; i++) {
-        ent[cardKeys[i]] = Number(localCfg.cardSkins[cardKeys[i]]) || localCfg.cardSkins[cardKeys[i]];
+      if (state.liveCardSkinEntitiesRef && typeof state.liveCardSkinEntitiesRef === 'object') {
+        resp.card_skin_equip_entities = state.liveCardSkinEntitiesRef;
+      } else {
+        var entMap = {};
+        var cardKeys = Object.keys(localCfg.cardSkins);
+        for (var i = 0; i < cardKeys.length; i++) {
+          var ck = cardKeys[i];
+          var csVal = localCfg.cardSkins[ck];
+          var cbid = resolveCardSkinCharBaseId(csVal);
+          if (!cbid) continue;
+          if (!entMap[cbid]) {
+            entMap[cbid] = {
+              user_id: state.userId || '0',
+              char_base_id: isNaN(Number(cbid)) ? cbid : Number(cbid),
+              equip_info: {},
+              version: 0
+            };
+          }
+          entMap[cbid].equip_info[ck] = isNaN(Number(csVal)) ? csVal : Number(csVal);
+        }
+        resp.card_skin_equip_entities = entMap;
       }
-      resp.card_skin_equip_entities = ent;
     }
     if (intent && intent.kind === 'char') {
       var cidNum = Number(intent.targetId);
@@ -1289,7 +1503,7 @@
         realLookup[rid] = true;
       }
     }
-    if (uid) state.userId = uid;
+    if (uid) bindActiveUser(uid);
     state.realOwnedSkinItems = realOwned;
     state.realOwnedLookup = realLookup;
     recomputeBlockedVisits();
@@ -1325,7 +1539,7 @@
     if (isNaN(numId) || numId < 1000) return '';
 
     var ptag = parentKey || 'object';
-    if (CHAR_PARENT_LOG_RE.test(ptag) && !state.loggedCharParentKeys[ptag]) {
+    if (isVerboseLog() && CHAR_PARENT_LOG_RE.test(ptag) && !state.loggedCharParentKeys[ptag]) {
       state.loggedCharParentKeys[ptag] = true;
       log('NET charKeys(' + ptag + ')=' + JSON.stringify(Object.keys(obj)));
     }
@@ -1365,7 +1579,7 @@
       var k = rks[i];
       if (!/skin/i.test(k) || k === 'local_skin_unlocker') continue;
       var val = resp[k];
-      if (!state.loggedCharParentKeys['top:' + k]) {
+      if (isVerboseLog() && !state.loggedCharParentKeys['top:' + k]) {
         state.loggedCharParentKeys['top:' + k] = true;
         log('NET load/user skinKey ' + k + '=' + safeStringify(val, 240));
       }
@@ -1407,8 +1621,18 @@
   function hydrateSyncPayload(cmd, subCmd, resp) {
     if (!resp || typeof resp !== 'object') return;
 
+    var incomingUid = '';
+    if (resp.user && typeof resp.user === 'object' && resp.user.id !== undefined && resp.user.id !== null) {
+      incomingUid = String(resp.user.id);
+    } else if (resp.user_id !== undefined && resp.user_id !== null) {
+      incomingUid = String(resp.user_id);
+    }
+    if (incomingUid && incomingUid !== '0') {
+      bindActiveUser(incomingUid);
+    }
+
     if (cmd === 'load' && subCmd === 'user') {
-      if (!state.loggedLoadUserKeys) {
+      if (isVerboseLog() && !state.loggedLoadUserKeys) {
         state.loggedLoadUserKeys = true;
         log('NET load/user topKeys=' + JSON.stringify(Object.keys(resp)));
         if (resp.user && typeof resp.user === 'object') {
@@ -1423,17 +1647,19 @@
     }
 
     if (cmd === 'card_skin' && subCmd === 'get_list' && isActiveAllowed()) {
-      if (!resp.card_skin_equip_entities || typeof resp.card_skin_equip_entities !== 'object') {
+      if (!resp.card_skin_equip_entities || typeof resp.card_skin_equip_entities !== 'object' || Array.isArray(resp.card_skin_equip_entities)) {
         resp.card_skin_equip_entities = {};
       }
+      state.liveCardSkinEntitiesRef = resp.card_skin_equip_entities;
       var cks = Object.keys(localCfg.cardSkins);
+      var hydratedCards = 0;
       for (var ci = 0; ci < cks.length; ci++) {
-        var cidKey = cks[ci];
-        var wantCardSkin = localCfg.cardSkins[cidKey];
-        resp.card_skin_equip_entities[cidKey] = isNaN(Number(wantCardSkin)) ? wantCardSkin : Number(wantCardSkin);
+        if (syncCardSkinToLiveEntities(cks[ci], localCfg.cardSkins[cks[ci]])) {
+          hydratedCards++;
+        }
       }
-      if (cks.length > 0) {
-        log('NET hydrated card_skin_equip_entities count=' + cks.length);
+      if (hydratedCards > 0) {
+        log('NET hydrated card_skin equip_info count=' + hydratedCards);
       }
     }
 
@@ -1446,7 +1672,7 @@
         for (var i = 0; i < node.length && i < 300; i++) {
           var item = node[i];
           if (item && typeof item === 'object') {
-            if (!state.userId && item.user_id) state.userId = String(item.user_id);
+            if (!state.userId && item.user_id) bindActiveUser(String(item.user_id));
             var cid = registerLiveCharObject(item, parentKey, isCharArr);
             if (cid) {
               captured++;
@@ -1475,7 +1701,9 @@
     try { walk(resp, 0, ''); } catch (_e) {}
     if (applied > 0 || captured > 0) {
       state.hydratedFromSync += applied;
-      log('NET sync scan cmd=' + cmd + '/' + subCmd + ' capturedChars=' + captured + ' hydratedFields=' + applied);
+      if (isVerboseLog()) {
+        log('NET sync scan cmd=' + cmd + '/' + subCmd + ' capturedChars=' + captured + ' hydratedFields=' + applied);
+      }
     }
   }
 
@@ -1503,7 +1731,7 @@
       }
 
       var subCmd = params && params.cmd !== undefined ? String(params.cmd) : '';
-      var shouldLog = opts.log_all_netquery || NET_WATCH_RE.test(cmd) || NET_WATCH_RE.test(subCmd) || state.inSkinConfirmDepth > 0;
+      var shouldLog = isVerboseLog() || state.inSkinConfirmDepth > 0;
       if (shouldLog && (cmd || subCmd)) {
         recordNetEvent({
           dir: 'OUT',
@@ -1514,7 +1742,7 @@
           confirmDepth: state.inSkinConfirmDepth,
           params: redactValue(params, 0)
         });
-        if (NET_WATCH_RE.test(cmd) || NET_WATCH_RE.test(subCmd) || state.inSkinConfirmDepth > 0) {
+        if (isVerboseLog() && (NET_WATCH_RE.test(cmd) || NET_WATCH_RE.test(subCmd) || state.inSkinConfirmDepth > 0)) {
           log('NET OUT [' + label + '] cmd=' + cmd + (subCmd ? ' sub=' + subCmd : '') + ' params=' + safeStringify(params, 360));
         }
       }
@@ -1540,11 +1768,13 @@
       var realRet = orig.apply(this, arguments);
       if (isPrimaryQuery && !state.loggedRealQueryRet) {
         state.loggedRealQueryRet = true;
-        var retKeys = isObjOrFn(realRet) ? Object.keys(realRet).slice(0, 16) : [];
-        log('NET query realRet type=' + typeof realRet +
-          ' hasThen=' + (!!realRet && typeof realRet.then === 'function') +
-          ' hasPromise=' + (!!realRet && typeof realRet.promise === 'function') +
-          ' keys=' + JSON.stringify(retKeys));
+        if (isVerboseLog()) {
+          var retKeys = isObjOrFn(realRet) ? Object.keys(realRet).slice(0, 16) : [];
+          log('NET query realRet type=' + typeof realRet +
+            ' hasThen=' + (!!realRet && typeof realRet.then === 'function') +
+            ' hasPromise=' + (!!realRet && typeof realRet.promise === 'function') +
+            ' keys=' + JSON.stringify(retKeys));
+        }
       }
       return realRet;
     };
@@ -1580,7 +1810,7 @@
             var params = this && this.params ? this.params : null;
             var subCmd = params && params.cmd !== undefined ? String(params.cmd) : '';
             hydrateSyncPayload(cmd, subCmd, resp);
-            if (opts.log_all_netquery || NET_WATCH_RE.test(cmd) || NET_WATCH_RE.test(subCmd)) {
+            if (isVerboseLog()) {
               recordNetEvent({
                 dir: 'IN',
                 ts: Date.now(),
@@ -1726,17 +1956,19 @@
           state.inSkinConfirmDepth++;
           state.lastConfirmTs = Date.now();
           var prevBlocked = state.blockedCount;
-          var skinSnapshot = {};
-          try {
-            var uks = Object.keys(this || {});
-            for (var ui = 0; ui < uks.length; ui++) {
-              var uk = uks[ui];
-              if (/skin|char|slot|select|cur|idx/i.test(uk)) {
-                skinSnapshot[uk] = redactValue(this[uk], 1);
+          if (isVerboseLog()) {
+            var skinSnapshot = {};
+            try {
+              var uks = Object.keys(this || {});
+              for (var ui = 0; ui < uks.length; ui++) {
+                var uk = uks[ui];
+                if (/skin|char|slot|select|cur|idx/i.test(uk)) {
+                  skinSnapshot[uk] = redactValue(this[uk], 1);
+                }
               }
-            }
-          } catch (_e0) {}
-          log('UI onConfirm entered char=' + state.uiContext.charId + ' skin=' + state.uiContext.skinId + ' slot=' + state.uiContext.slotIndex + ' args=' + safeStringify(Array.prototype.slice.call(arguments, 0, 3), 180) + ' ctx=' + safeStringify(skinSnapshot, 280));
+            } catch (_e0) {}
+            log('UI onConfirm entered char=' + state.uiContext.charId + ' skin=' + state.uiContext.skinId + ' slot=' + state.uiContext.slotIndex + ' args=' + safeStringify(Array.prototype.slice.call(arguments, 0, 3), 180) + ' ctx=' + safeStringify(skinSnapshot, 280));
+          }
           try {
             return origConfirm.apply(this, arguments);
           } finally {
@@ -1795,16 +2027,17 @@
       if (typeof CardSkinUtil.getEquippedSkinResForCard === 'function' && !CardSkinUtil.getEquippedSkinResForCard.__suWrapped) {
         var origEqRes = CardSkinUtil.getEquippedSkinResForCard;
         var wrappedEqRes = function (cardArg) {
-          var res = origEqRes.apply(this, arguments);
-          if (res || !isActiveAllowed()) return res;
-          var cid = extractIdValue(cardArg);
-          var localSkin = cid ? localCfg.cardSkins[cid] : '';
-          if (localSkin && refs.db && typeof refs.db.get === 'function') {
-            try {
-              return refs.db.get('card_skin', isNaN(Number(localSkin)) ? localSkin : Number(localSkin)) || catalog.cardSkinById[localSkin] || res;
-            } catch (_e) {}
+          if (isActiveAllowed()) {
+            var cid = extractIdValue(cardArg);
+            var localSkin = cid ? localCfg.cardSkins[cid] : '';
+            if (localSkin && refs.db && typeof refs.db.get === 'function') {
+              try {
+                var hit = refs.db.get('card_skin', isNaN(Number(localSkin)) ? localSkin : Number(localSkin)) || catalog.cardSkinById[localSkin];
+                if (hit) return hit;
+              } catch (_e) {}
+            }
           }
-          return res;
+          return origEqRes.apply(this, arguments);
         };
         wrappedEqRes.__suWrapped = true;
         CardSkinUtil.getEquippedSkinResForCard = wrappedEqRes;
@@ -1817,7 +2050,7 @@
       var origGetModelToken = CharModelCls.getModelToken;
       var wrappedGetModelToken = function () {
         var origRes = origGetModelToken.apply(this, arguments);
-        if (!state.loggedArgShapes.getModelToken) {
+        if (isVerboseLog() && !state.loggedArgShapes.getModelToken) {
           state.loggedArgShapes.getModelToken = true;
           log('UI CharacterModel.getModelToken args=' + safeStringify(Array.prototype.slice.call(arguments, 0, 3), 240) + ' res=' + safeStringify(origRes, 120));
         }
@@ -1847,7 +2080,7 @@
           var origGetter = CombatantSkinUtil[mname];
           var wrappedGetter = function () {
             var origRes = origGetter.apply(this, arguments);
-            if (!state.loggedArgShapes[mname]) {
+            if (isVerboseLog() && !state.loggedArgShapes[mname]) {
               state.loggedArgShapes[mname] = true;
               log('UI CombatantSkinUtil.' + mname + ' args=' + safeStringify(Array.prototype.slice.call(arguments, 0, 3), 240) + ' res=' + safeStringify(origRes, 140));
             }
@@ -1888,7 +2121,7 @@
           var origObs = CombatantSkinUtil[oname];
           var wrappedObs = function () {
             var res = origObs.apply(this, arguments);
-            if (!state.loggedArgShapes[oname]) {
+            if (isVerboseLog() && !state.loggedArgShapes[oname]) {
               state.loggedArgShapes[oname] = true;
               log('UI CombatantSkinUtil.' + oname + ' args=' + safeStringify(Array.prototype.slice.call(arguments, 0, 3), 200) + ' res=' + safeStringify(res, 140));
             }
@@ -2148,7 +2381,10 @@
   }
 
   function dumpAll() {
-    if (refs.db) scanDBTables();
+    if (refs.db) {
+      scanDBTables();
+      writeTextFile(CATALOG_FILE, JSON.stringify(catalog, null, 2));
+    }
     if (refs.ml) dumpSymbolSnapshot(refs.ml, 'manual');
     var saved = saveConfig();
     var flushed = flushProbeLog();
@@ -2199,6 +2435,7 @@
         liveCharsTracked: Object.keys(state.liveCharRefs),
         uiContext: state.uiContext,
         catalogSummary: state.catalogSummary,
+        savedUserIds: Object.keys(localCfg.users || {}),
         charSkins: localCfg.charSkins,
         cardSkins: localCfg.cardSkins
       };
@@ -2215,4 +2452,4 @@
 
   log('READY version=' + state.version + ' probe_mode=' + opts.probe_mode + ' active_unlock=' + opts.active_unlock + ' log_all=' + opts.log_all_netquery);
 })();
-/* ==== SKINUNLOCKER-END 0.7.0-alpha ==== */
+/* ==== SKINUNLOCKER-END 0.8.0-beta ==== */
