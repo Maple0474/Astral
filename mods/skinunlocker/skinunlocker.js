@@ -23,6 +23,7 @@
   var CATALOG_FILE = 'skin_unlocker_catalog.json';
   var SYMBOLS_FILE = 'skin_unlocker_symbols.json';
   var PROBE_LOG_FILE = 'skin_unlocker_probe.log';
+  var AUDIT_FILE = 'skin_unlocker_messenger_audit.json';
 
   var SENSITIVE_KEY_RE = /(token|password|passwd|secret|session|cookie|auth|ticket|credential|private|key)/i;
   var GLOBAL_SYMBOL_RE = /(skin|costume|char|combatant|account|user|item|inven|lobby|card|net|query)/i;
@@ -1201,6 +1202,244 @@
       ' excursionSkinLinks=' + Object.keys(state.skinExclusiveVisits).length);
   }
 
+  function collectAllDBTableNames(db) {
+    var set = {};
+    function addName(n) {
+      if (typeof n !== 'string') return;
+      var s = n.trim();
+      if (!s || s.length < 2 || s.length > 80) return;
+      if (!/^[a-z][a-z0-9_]+$/i.test(s)) return;
+      set[s] = 1;
+    }
+
+    var fallbackNames = [
+      'char_messenger_condition', 'char_messenger_char_list', 'char_messenger_group',
+      'char_messenger_chat', 'char_messenger_chat_list', 'char_messenger_story',
+      'char_messenger_script', 'char_messenger_room', 'char_messenger_talk',
+      'char_messenger_episode', 'char_messenger_event', 'char_messenger_message',
+      'char_messenger_reward', 'char_messenger_profile', 'char_messenger_unlock',
+      'char_messenger_info', 'char_messenger_data', 'char_messenger_dialog',
+      'messenger_group', 'messenger_chat', 'messenger_condition', 'messenger_char_list',
+      'messenger_story', 'messenger_talk', 'messenger_script', 'messenger_room',
+      'messenger_event', 'messenger_profile', 'messenger_message', 'messenger_reward',
+      'town_story_visit', 'town_normal_visit', 'town_visit', 'town_event',
+      'town_char', 'town_talk', 'town_place', 'town_area',
+      'char_story', 'char_talk', 'char_episode', 'char_voice', 'char_profile',
+      'char_friendship', 'char_lobby', 'char_illust', 'char_cutin',
+      'story_condition', 'story_unlock', 'story_group', 'story_episode',
+      'lobby_setting', 'lobby_illust', 'profile_portrait', 'profile_icon',
+      'achievement', 'mission', 'quest', 'archive_story', 'archive_char'
+    ];
+    for (var fi = 0; fi < fallbackNames.length; fi++) addName(fallbackNames[fi]);
+
+    var listFns = ['getTableNames', 'getAllTableNames', 'listTables', 'getTables'];
+    for (var li = 0; li < listFns.length; li++) {
+      try {
+        if (typeof db[listFns[li]] === 'function') {
+          var res = db[listFns[li]]();
+          if (Array.isArray(res)) {
+            for (var ri = 0; ri < res.length; ri++) addName(res[ri]);
+          }
+        }
+      } catch (_e) {}
+    }
+
+    function harvestMapOrObj(container) {
+      if (!container || typeof container !== 'object') return;
+      try {
+        if (typeof Map !== 'undefined' && container instanceof Map) {
+          container.forEach(function (_v, k) { addName(k); });
+          return;
+        }
+      } catch (_e1) {}
+      try {
+        var ks = Object.keys(container);
+        if (ks.length >= 5) {
+          var lowerCount = 0;
+          for (var i = 0; i < ks.length && i < 40; i++) {
+            if (/^[a-z][a-z0-9_]+$/.test(ks[i])) lowerCount++;
+          }
+          if (lowerCount >= 3) {
+            for (var j = 0; j < ks.length; j++) addName(ks[j]);
+          }
+        }
+      } catch (_e2) {}
+    }
+
+    try {
+      var dbKeys = Object.getOwnPropertyNames(db);
+      for (var di = 0; di < dbKeys.length; di++) {
+        var dk = dbKeys[di];
+        var dv;
+        try { dv = db[dk]; } catch (_e3) { continue; }
+        harvestMapOrObj(dv);
+        if (dv && typeof dv === 'object') {
+          var subSql = dv;
+          try {
+            if (typeof subSql.exec === 'function') {
+              var qr = subSql.exec("SELECT name FROM sqlite_master WHERE type='table'");
+              if (Array.isArray(qr) && qr[0] && Array.isArray(qr[0].values)) {
+                for (var qi = 0; qi < qr[0].values.length; qi++) addName(qr[0].values[qi][0]);
+              }
+            }
+          } catch (_e4) {}
+        }
+      }
+    } catch (_e5) {}
+
+    try {
+      if (refs.resdbMod && typeof refs.resdbMod === 'object') {
+        var mks = Object.keys(refs.resdbMod);
+        for (var mi = 0; mi < mks.length; mi++) {
+          var mv = refs.resdbMod[mks[mi]];
+          if (typeof mv === 'string') addName(mv);
+          else if (mv && typeof mv === 'object') harvestMapOrObj(mv);
+        }
+      }
+    } catch (_e6) {}
+
+    return Object.keys(set).sort();
+  }
+
+  function hasAnySkinFieldOrRef(row) {
+    if (!row || typeof row !== 'object') return null;
+    var ref = findSkinRefInRow(row);
+    if (ref) return { reason: 'skinRef', ref: ref };
+    var ks = Object.keys(row);
+    for (var i = 0; i < ks.length; i++) {
+      var k = ks[i];
+      if (!/skin/i.test(k)) continue;
+      var v = row[k];
+      if (v === null || v === undefined) continue;
+      var sv = String(v).trim();
+      if (!sv || sv === '0' || sv === 'none' || sv === 'NO' || sv === 'false' || sv === '[]') continue;
+      return { reason: 'skinField:' + k, value: sv.slice(0, 120) };
+    }
+    return null;
+  }
+
+  function runSkinRefAudit(forceWrite) {
+    var db = refs.db;
+    if (!db) return null;
+    if (!forceWrite && !isVerboseLog() && readTextFile(AUDIT_FILE)) {
+      return null;
+    }
+
+    var coreSkip = {
+      combatant_skin_model: 1,
+      shop_skin: 1,
+      item: 1,
+      card_skin: 1,
+      card_skin_package: 1,
+      item_skin: 1,
+      item_card_skin: 1,
+      unlock_condition_state: 1
+    };
+
+    var tableNames = collectAllDBTableNames(db);
+    var nonEmptyTables = {};
+    var messengerAndVisitTables = {};
+    var otherTablesWithSkinRefs = {};
+
+    for (var i = 0; i < tableNames.length; i++) {
+      var tb = tableNames[i];
+      var rows = extractRowsFromDB(db, tb);
+      if (!rows || !rows.length) continue;
+      nonEmptyTables[tb] = rows.length;
+
+      if (/messenger|chat|talk|visit|story/i.test(tb)) {
+        var fields = [];
+        var samples = [];
+        for (var r = 0; r < rows.length && r < 2; r++) {
+          var row0 = rows[r];
+          if (row0 && typeof row0 === 'object') {
+            var rks = Object.keys(row0);
+            for (var f = 0; f < rks.length; f++) {
+              if (fields.indexOf(rks[f]) < 0) fields.push(rks[f]);
+            }
+            samples.push(redactValue(row0, 0));
+          }
+        }
+        messengerAndVisitTables[tb] = { count: rows.length, fields: fields, samples: samples };
+      }
+
+      if (coreSkip[tb]) continue;
+      var matched = [];
+      for (var ri = 0; ri < rows.length; ri++) {
+        var hit = hasAnySkinFieldOrRef(rows[ri]);
+        if (hit) {
+          if (matched.length < 30) {
+            matched.push({ hit: hit, row: redactValue(rows[ri], 0) });
+          } else {
+            matched.push(null);
+          }
+        }
+      }
+      if (matched.length > 0) {
+        otherTablesWithSkinRefs[tb] = {
+          total: rows.length,
+          matchedCount: matched.length,
+          samples: matched.filter(function (x) { return !!x; })
+        };
+      }
+    }
+
+    var messengerCmds = {};
+    try {
+      var gks = Object.getOwnPropertyNames(G);
+      for (var gi = 0; gi < gks.length; gi++) {
+        var gk = gks[gi];
+        if (!/^CMD_/i.test(gk)) continue;
+        var gv = G[gk];
+        if (!gv || typeof gv !== 'object') continue;
+        if (/messenger|char|town|visit|story/i.test(gk)) {
+          messengerCmds[gk] = redactValue(gv, 1);
+        } else {
+          var subks = Object.keys(gv);
+          for (var si = 0; si < subks.length; si++) {
+            if (/messenger|visit|skin/i.test(subks[si])) {
+              if (!messengerCmds[gk]) messengerCmds[gk] = {};
+              messengerCmds[gk][subks[si]] = gv[subks[si]];
+            }
+          }
+        }
+      }
+    } catch (_e7) {}
+
+    var dbMethodSnippets = {};
+    var inspectFns = ['get', 'getAllRows', 'getCache', 'getArrayByKey', 'forEachRow'];
+    for (var ii = 0; ii < inspectFns.length; ii++) {
+      var fnName = inspectFns[ii];
+      try {
+        if (typeof db[fnName] === 'function') {
+          dbMethodSnippets[fnName] = Function.prototype.toString.call(db[fnName]).slice(0, 420);
+        }
+      } catch (_e8) {}
+    }
+
+    var report = {
+      version: VERSION,
+      generatedAt: Date.now(),
+      tablesCheckedCount: tableNames.length,
+      nonEmptyTableCount: Object.keys(nonEmptyTables).length,
+      nonEmptyTables: nonEmptyTables,
+      messengerAndVisitTables: messengerAndVisitTables,
+      otherTablesWithSkinRefs: otherTablesWithSkinRefs,
+      messengerGlobals: probeGlobal('messenger'),
+      messengerCmds: messengerCmds,
+      dbSurface: collectMemberSurface(db, true),
+      dbMethodSnippets: dbMethodSnippets
+    };
+
+    writeTextFile(AUDIT_FILE, JSON.stringify(report, null, 2));
+    log('AUDIT written ' + AUDIT_FILE +
+      ' checked=' + tableNames.length +
+      ' nonEmpty=' + Object.keys(nonEmptyTables).length +
+      ' messengerTables=' + JSON.stringify(Object.keys(messengerAndVisitTables)) +
+      ' otherSkinRefTables=' + JSON.stringify(Object.keys(otherTablesWithSkinRefs)));
+    return report;
+  }
+
   function extractCharIdValue(v) {
     if (v === undefined || v === null) return '';
     if (typeof v === 'number' || typeof v === 'string') {
@@ -2350,6 +2589,7 @@
       dumpSymbolSnapshot(ml, 'post_load');
     }
     armActiveOwnershipSpoofs();
+    try { runSkinRefAudit(false); } catch (eAudit) { log('AUDIT err: ' + safeType(eAudit)); }
     flushProbeLog();
 
     if (opts.probe_mode) {
@@ -2441,6 +2681,7 @@
       };
     },
     hasBattleModel: hasBattleModelForSkin,
+    audit: function () { return runSkinRefAudit(true); },
     dump: dumpAll,
     reloadConfig: reloadConfig,
     setCharSkin: setCharSkin,
