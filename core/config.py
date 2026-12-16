@@ -286,6 +286,34 @@ def save_ui_setting(key: str, value: Any) -> Any:
     return set_value("ui", key, value=value, persist=True)
 
 
+DEFAULT_LAUNCH_VIDEO_ENABLED = True
+DEFAULT_LAUNCH_VIDEO_VOLUME = 30
+
+
+def clamp_launch_video_volume(
+    value: Any, default: int = DEFAULT_LAUNCH_VIDEO_VOLUME
+) -> int:
+    if isinstance(value, bool):
+        return default
+    try:
+        vol = int(round(float(value)))
+    except (TypeError, ValueError):
+        vol = default
+    return max(0, min(100, vol))
+
+
+def get_launch_video_enabled() -> bool:
+    return get_bool(
+        "ui", "launch_video_enabled", default=DEFAULT_LAUNCH_VIDEO_ENABLED
+    )
+
+
+def get_launch_video_volume() -> int:
+    return clamp_launch_video_volume(
+        get("ui", "launch_video_volume", default=DEFAULT_LAUNCH_VIDEO_VOLUME)
+    )
+
+
 def get_config_file() -> Path:
     return _DEFAULT_STORE.path
 

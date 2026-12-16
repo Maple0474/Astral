@@ -84,6 +84,34 @@ class TestCoreConfig(unittest.TestCase):
             self.assertEqual(store.get("launcher", "game", "install_root"), "D:\\bin\\czn")
             self.assertEqual(store.get("ui", "language"), "en")
 
+    def test_launch_video_settings_and_clamp(self):
+        self.assertEqual(config.clamp_launch_video_volume(0), 0)
+        self.assertEqual(config.clamp_launch_video_volume(30), 30)
+        self.assertEqual(config.clamp_launch_video_volume(100), 100)
+        self.assertEqual(config.clamp_launch_video_volume(29.6), 30)
+        self.assertEqual(config.clamp_launch_video_volume("45"), 45)
+        self.assertEqual(config.clamp_launch_video_volume(-10), 0)
+        self.assertEqual(config.clamp_launch_video_volume(150), 100)
+        self.assertEqual(config.clamp_launch_video_volume(None), 30)
+        self.assertEqual(config.clamp_launch_video_volume("bad"), 30)
+        self.assertEqual(config.clamp_launch_video_volume(True), 30)
+        self.assertEqual(config.clamp_launch_video_volume(False), 30)
+
+        repo_store = config.ConfigStore(paths.project_root() / "config.json")
+        repo_store.load()
+        self.assertTrue(repo_store.get_bool("ui", "launch_video_enabled"))
+        self.assertEqual(repo_store.get_int("ui", "launch_video_volume"), 30)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg_path = Path(tmp) / "config.json"
+            store = config.ConfigStore(cfg_path)
+            store.load()
+            store.set_value("ui", "launch_video_enabled", value=False)
+            store.set_value("ui", "launch_video_volume", value=18)
+            reloaded = json.loads(cfg_path.read_text(encoding="utf-8"))
+            self.assertFalse(reloaded["ui"]["launch_video_enabled"])
+            self.assertEqual(reloaded["ui"]["launch_video_volume"], 18)
+
 
 class TestCoreEvents(unittest.TestCase):
     def test_masking_and_report_export(self):

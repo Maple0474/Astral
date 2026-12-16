@@ -13,7 +13,7 @@ import flet as ft
 import flet_video
 
 import modloader
-from core import paths
+from core import config, paths
 from core.i18n import t
 from launcher import auth as auth_mod
 from ui.components.theme import (
@@ -685,11 +685,13 @@ class HomeView:
         try:
             idx = (self._launch_video_index + 1) % len(self._video_paths)
             self._launch_video_index = idx
+            vol = config.get_launch_video_volume()
             video = flet_video.Video(
                 playlist=[flet_video.VideoMedia(resource=self._video_paths[idx])],
                 playlist_mode=flet_video.PlaylistMode.NONE,
                 autoplay=True,
-                muted=False,
+                volume=float(vol),
+                muted=(vol <= 0),
                 controls=None,
                 fit=ft.BoxFit.COVER,
                 fill_color=ft.Colors.TRANSPARENT,
@@ -719,3 +721,13 @@ class HomeView:
         except Exception as e:
             self._log_msg("gui.log.video_play_err", err=e)
             await self.stop_launch_video()
+
+    def apply_video_volume(self, volume: int) -> None:
+        vol = config.clamp_launch_video_volume(volume)
+        vid = self._video
+        if vid is None:
+            return
+        vid.volume = float(vol)
+        vid.muted = vol <= 0
+        if getattr(vid, "page", None):
+            vid.update()

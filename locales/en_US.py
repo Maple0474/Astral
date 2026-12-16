@@ -127,6 +127,10 @@ MESSAGES: dict[str, str] = {
     "settings.language_label": "Current language: {lang}",
     "settings.tray_enable_label": "Enable system tray (ask to hide on window close)",
     "settings.tray_confirm_label": "Ask for confirmation before hiding to tray",
+    "settings.section_launch_video": "Launch animation",
+    "settings.launch_video_enable_label": "Play launch animation on game start",
+    "settings.launch_video_volume_label": "Animation volume",
+    "settings.launch_video_hint": "Set to 0% to mute; when off, launching skips auto-play (manual preview on Home still works)",
     "settings.restore_exe_btn": "Restore clean exe",
     "settings.restore_exe_hint": "Restore the unpatched original game executable from backups and remove modloader.js",
     "settings.restore_exe_unavailable": "[!] Modloader is not available yet; no patched exe to restore",
@@ -406,6 +410,8 @@ MESSAGES: dict[str, str] = {
     "gui.log.hidden_to_tray": "[*] Hidden to tray — still running in the background, game session kept",
     "gui.log.lang_switched_en": "[*] UI language switched to English",
     "gui.log.lang_switched_zh": "[*] UI language switched to Chinese",
+    "gui.log.launch_video_toggle": "[*] Launch animation {state}",
+    "gui.log.launch_video_volume": "[*] Launch animation volume set to {volume}%",
 
     # ---------------- Workflow stages ----------------
     "stage.startup": "startup",

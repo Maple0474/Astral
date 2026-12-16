@@ -274,6 +274,8 @@ class App:
             on_switch_language=self._switch_language,
             on_toggle_tray=self._toggle_tray_from_settings,
             on_toggle_tray_confirm=self._toggle_tray_confirm,
+            on_toggle_launch_video=self._toggle_launch_video,
+            on_change_launch_video_volume=self._change_launch_video_volume,
             on_exe_restored=lambda: self._refresh_mods_status_async(force=True),
         )
 
@@ -1008,7 +1010,8 @@ class App:
         self.page.run_thread(work)
 
     async def _on_launch_click(self, e=None) -> None:
-        self.page.run_task(self.home_view.play_launch_video)
+        if config.get_launch_video_enabled():
+            self.page.run_task(self.home_view.play_launch_video)
         self._run_task(self._task_launch)
 
     def _on_page_resize(self, e) -> None:
@@ -1133,6 +1136,31 @@ class App:
             config.save_ui_setting("tray_confirm_on_hide", bool(e.control.value))
         except Exception as exc:
             self.log_msg("gui.log.config_write_err", err=exc)
+
+    def _toggle_launch_video(self, e=None) -> None:
+        enabled = bool(e.control.value)
+        try:
+            config.save_ui_setting("launch_video_enabled", enabled)
+        except Exception as exc:
+            self.log_msg("gui.log.config_write_err", err=exc)
+            return
+        if not enabled:
+            self.page.run_task(self.home_view.stop_launch_video)
+        self.log_msg(
+            "gui.log.launch_video_toggle",
+            state=lazy("word.enabled" if enabled else "word.disabled"),
+        )
+
+    def _change_launch_video_volume(self, volume: int, persist: bool = True) -> None:
+        vol = config.clamp_launch_video_volume(volume)
+        try:
+            config.set_value("ui", "launch_video_volume", value=vol, persist=persist)
+        except Exception as exc:
+            self.log_msg("gui.log.config_write_err", err=exc)
+            return
+        self.home_view.apply_video_volume(vol)
+        if persist:
+            self.log_msg("gui.log.launch_video_volume", volume=vol)
 
     def _drain_tray(self) -> None:
         if self._tray_intents is None:

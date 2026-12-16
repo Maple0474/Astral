@@ -26,9 +26,12 @@ class SettingsView:
         on_switch_language: Callable,
         on_toggle_tray: Callable,
         on_toggle_tray_confirm: Callable,
+        on_toggle_launch_video: Callable,
+        on_change_launch_video_volume: Callable[[int, bool], None],
         on_exe_restored: Callable[[], None] | None = None,
     ):
         self._log_msg = log_msg
+        self._on_change_launch_video_volume = on_change_launch_video_volume
         self._on_exe_restored = on_exe_restored
         self._busy_controls: list[ft.Control] = []
 
@@ -138,6 +141,70 @@ class SettingsView:
             ],
         )
 
+        init_vol = config.get_launch_video_volume()
+        self.launch_video_switch = ft.Switch(
+            value=config.get_launch_video_enabled(),
+            scale=0.85,
+            on_change=on_toggle_launch_video,
+        )
+        self._video_volume_icon = ft.Icon(
+            self._volume_icon_name(init_vol), size=18, color=C_DIM
+        )
+        self._video_volume_text = ft.Text(
+            f"{init_vol}%",
+            size=12.5,
+            color=C_FG,
+            width=42,
+            text_align=ft.TextAlign.RIGHT,
+        )
+        self.launch_video_volume_slider = ft.Slider(
+            min=0,
+            max=100,
+            divisions=100,
+            value=init_vol,
+            label="{value}%",
+            expand=True,
+            on_change=self._on_volume_sliding,
+            on_change_end=self._on_volume_commit,
+        )
+        video_card = self._section_card(
+            reg_text(
+                "settings.section_launch_video",
+                size=14,
+                weight=ft.FontWeight.BOLD,
+                color=C_FG,
+            ),
+            [
+                ft.Row(
+                    [
+                        reg_text(
+                            "settings.launch_video_enable_label",
+                            size=13,
+                            color=C_FG,
+                        ),
+                        ft.Container(expand=True),
+                        self.launch_video_switch,
+                    ],
+                    vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                ),
+                ft.Row(
+                    [
+                        reg_text(
+                            "settings.launch_video_volume_label",
+                            size=13,
+                            color=C_FG,
+                        ),
+                        ft.Container(width=8),
+                        self._video_volume_icon,
+                        self.launch_video_volume_slider,
+                        self._video_volume_text,
+                    ],
+                    vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                ),
+                reg_text("settings.launch_video_hint", size=11.5, color=C_DIM),
+            ],
+        )
+
         self.tray_enable_switch = ft.Switch(
             value=config.get_bool("ui", "tray_enabled", default=False),
             scale=0.85,
@@ -220,6 +287,7 @@ class SettingsView:
                     ),
                     game_card,
                     appearance_card,
+                    video_card,
                     tray_card,
                     maintenance_card,
                 ],
@@ -259,6 +327,32 @@ class SettingsView:
     def refresh_i18n(self) -> None:
         self._lang_label.value = self._language_display()
         self._lang_btn_lbl.value = "中文" if i18n.is_en() else "English"
+
+    @staticmethod
+    def _volume_icon_name(vol: int):
+        if vol <= 0:
+            return ft.Icons.VOLUME_OFF
+        if vol <= 50:
+            return ft.Icons.VOLUME_DOWN
+        return ft.Icons.VOLUME_UP
+
+    def _update_volume_display(self, vol: int) -> None:
+        self._video_volume_icon.name = self._volume_icon_name(vol)
+        self._video_volume_text.value = f"{vol}%"
+        if self._video_volume_icon.page:
+            self._video_volume_icon.update()
+        if self._video_volume_text.page:
+            self._video_volume_text.update()
+
+    def _on_volume_sliding(self, e) -> None:
+        vol = config.clamp_launch_video_volume(e.control.value)
+        self._update_volume_display(vol)
+        self._on_change_launch_video_volume(vol, False)
+
+    def _on_volume_commit(self, e) -> None:
+        vol = config.clamp_launch_video_volume(e.control.value)
+        self._update_volume_display(vol)
+        self._on_change_launch_video_volume(vol, True)
 
     def _on_restore_exe(self, e=None) -> None:
         if not modloader.is_available():

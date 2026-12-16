@@ -113,6 +113,10 @@ MESSAGES: dict[str, str] = {
     "settings.language_label": "当前语言：{lang}",
     "settings.tray_enable_label": "启用系统托盘（关闭窗口时询问隐藏到托盘）",
     "settings.tray_confirm_label": "隐藏到托盘前弹窗确认",
+    "settings.section_launch_video": "启动动画",
+    "settings.launch_video_enable_label": "启动游戏时播放启动动画",
+    "settings.launch_video_volume_label": "动画音量",
+    "settings.launch_video_hint": "调至 0% 即静音；关闭后启动游戏不自动播放，仍可在主页手动预览",
     "settings.restore_exe_btn": "一键还原纯净 exe",
     "settings.restore_exe_hint": "从 backups 还原未打补丁的原始游戏主程序，并清理 modloader.js",
     "settings.restore_exe_unavailable": "[!] 模组加载器尚未就绪，当前无需还原纯净 exe",
@@ -379,6 +383,8 @@ MESSAGES: dict[str, str] = {
     "gui.log.hidden_to_tray": "[*] 已隐藏到托盘 —— 程序仍在后台运行，游戏会话保持",
     "gui.log.lang_switched_en": "[*] 界面语言已切换为英文",
     "gui.log.lang_switched_zh": "[*] 界面语言已切换为中文",
+    "gui.log.launch_video_toggle": "[*] 启动动画已{state}",
+    "gui.log.launch_video_volume": "[*] 启动动画音量已设为 {volume}%",
 
     # ---------------- 阶段标识 ----------------
     "stage.startup": "启动",

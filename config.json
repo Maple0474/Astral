@@ -63,6 +63,8 @@
   "tray_confirm_on_hide": true,
   "tray_tooltip_running": true,
   "log_autoscroll": true,
-  "ui_max_log_lines": 2000
+  "ui_max_log_lines": 2000,
+  "launch_video_enabled": true,
+  "launch_video_volume": 30
  }
 }
