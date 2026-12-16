@@ -1,4 +1,4 @@
-/* ==== SKINUNLOCKER-BEGIN 0.8.8-beta ==== */
+/* ==== SKINUNLOCKER-BEGIN 0.8.9-beta ==== */
 /* Strategy-2 SkinUnlocker:
  *   1. Active mode (!probe_mode && active_unlock, default ON):
  *      - Fail-closed gate: requires Network.prototype.query + NetQueryHandle.prototype.oncomplete hooked.
@@ -20,7 +20,7 @@
   G.__CZN_SKINUNLOCKER_INSTALLED__ = true;
 
   var MOD_ID = 'skinunlocker';
-  var VERSION = '0.8.8-beta';
+  var VERSION = '0.8.9-beta';
   var CONFIG_FILE = 'skin_unlocker_config.json';
   var CATALOG_FILE = 'skin_unlocker_catalog.json';
   var SYMBOLS_FILE = 'skin_unlocker_symbols.json';
@@ -275,8 +275,8 @@
       }
     } catch (_e) {}
     state.lines.push(Math.round(Date.now() / 1000) + ' | ' + text);
-    if (state.lines.length > 1000) {
-      state.lines = state.lines.slice(-700);
+    if (state.lines.length > 8000) {
+      state.lines = state.lines.slice(-6000);
     }
     if (/^(READY|ACTIVE|FAIL-CLOSED|BLOCKED-(LOCAL|EXCURSION|UNOWNED-ASSET)|SPOOF|DB |NET |UI |ML |CFG |FATAL)/.test(text) || state.lines.length % 10 === 0) {
       flushProbeLog();
@@ -3319,4 +3319,4 @@
 
   log('READY version=' + state.version + ' probe_mode=' + opts.probe_mode + ' active_unlock=' + opts.active_unlock + ' log_all=' + opts.log_all_netquery);
 })();
-/* ==== SKINUNLOCKER-END 0.8.8-beta ==== */
+/* ==== SKINUNLOCKER-END 0.8.9-beta ==== */
