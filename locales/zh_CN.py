@@ -271,7 +271,7 @@ MESSAGES: dict[str, str] = {
 
     # ---------------- GUI 运行日志 ----------------
     "gui.font_missing_cfg": "gui.font_file 不存在：{path}",
-    "gui.log.ready": "[*] czn-lite GUI 就绪 (Flet)",
+    "gui.log.ready": "[*] 织梦 · Astral 已启动（Flet 界面）",
     "gui.log.cfg_builtin_only": "(仅内置默认值)",
     "gui.log.cfg_note": "[!] 配置: {note}",
     "gui.log.ui_font": "[dbg] 界面字体: {font}",
@@ -281,7 +281,7 @@ MESSAGES: dict[str, str] = {
     ),
     "gui.log.install_root_unset": "未配置 —— 点『获取离线信息』自动探测或点『选择游戏路径』手动指定",
     "gui.log.state_hint": "[dbg] state.json : {path} (凭据 + 设备信息; 删除它 = 退出登录)",
-    "gui.log.launch_tip": "[dbg] 提示: 启动游戏 = 静默续期/扫码 → 兑换384 → 管道 → 拉起, 一键全流程",
+    "gui.log.launch_tip": "[dbg] 提示: 启动游戏 = 静默续期/扫码登录 → 兑换游戏令牌 → 管道保活 → 拉起游戏，一键完成",
     "gui.log.ui_error": "[x] 界面异常: {err}",
     "gui.log.pump_error": "[x] 内部泵异常（已恢复）：{err}",
     "gui.log.pipe_session_start": "[+] 检测到游戏管道会话 —— 游戏运行中",
@@ -299,7 +299,7 @@ MESSAGES: dict[str, str] = {
     "gui.log.state_read_err": "[dbg]   state.json 读取失败: {err}",
     "gui.log.precond_header": "[*] 前置条件检查:",
     "gui.log.precond_root_unset": "未配置(先获取离线信息)",
-    "gui.log.renew_no_creds": "[x] 无本地凭据 —— 续期无从谈起, 请点『扫码登录』完成首次登录",
+    "gui.log.renew_no_creds": "[x] 无本地凭据，无法续期 —— 请先点『扫码登录』完成首次登录",
     "gui.log.renew_ok_saved": "[+] 静默续期成功 (新凭据已写回 state.json)",
     "gui.log.renew_expired": (
         "[x] 续期失败 —— 凭据已失效(官方启动器在别处登录过 / 放置过久)。"
@@ -366,7 +366,7 @@ MESSAGES: dict[str, str] = {
     "gui.log.qr_read_err": "[!] QR 读取失败: {err}",
     "gui.log.qr_open_local": "[*] 打开本地二维码: {path}",
     "gui.log.qr_none_local": "[dbg] 本地暂无 qr.png (面板空白)",
-    "gui.log.qr_generated": "[+] 二维码已生成: {path} ({size} bytes)",
+    "gui.log.qr_generated": "[+] 二维码已生成: {path}（{size} 字节）",
     "gui.log.qr_unlink_err": "[!] 二维码文件未能删除(可能被看图软件占用, 关掉它再试): {path} ({err})",
     "gui.log.choose_path_prompt": "[*] 选择游戏路径: 请在弹出的窗口中选择游戏安装目录（包含 bin 子目录的那一层）",
     "gui.log.picker_open_err": "[x] 打开目录选择窗口失败：{err}",
@@ -432,12 +432,12 @@ MESSAGES: dict[str, str] = {
     "cfg.read_err": "读取 config.json 异常：{err!r}",
 
     # ---------------- czn_lite.py：会话与反馈日志 ----------------
-    "report.session_header": "织梦 会话日志（已脱敏）\n",
+    "report.session_header": "织梦 · Astral 会话日志（已脱敏）\n",
     "report.session_meta": "启动 {time} | 版本 {version} | 脱敏 {redaction}\n",
     "report.unspecified": "(未标注)",
     "report.redact_off": "关（明文）",
     "report.redact_on": "开",
-    "report.title": "织梦 反馈日志",
+    "report.title": "织梦 · Astral 反馈日志",
     "report.generated_at": "生成时间 : {time}",
     "report.version": "版本     : {version}",
     "report.executable": "可执行   : {exe}",
@@ -551,7 +551,7 @@ MESSAGES: dict[str, str] = {
     "cli.dryrun_pipe_ok": "[+] 管道握手自测 OK（1000→2000→2001，1001 只收不应答）",
     "cli.dryrun_shellexec": "[+] ShellExecute 参数：file={file} dir={dir}（主程序无参数）",
     "cli.dryrun_exe_exists": "[+] {exe} 存在：{exists}",
-    "cli.desc": "czn-lite 控制台版（与 GUI 共用同一套核心逻辑）",
+    "cli.desc": "Astral 控制台版（与 GUI 共用同一套核心逻辑）",
     "cli.arg_keepalive": "只运行管道保活服务（配合已运行的游戏）",
     "cli.arg_dryrun": "自检：验证管道握手与环境变量组装，不登录不联网",
     "cli.arg_offline": "不联网：仅用 state.json 构建诊断数据，绝不轮换凭据",

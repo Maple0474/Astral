@@ -169,6 +169,7 @@ class TestCoreEvents(unittest.TestCase):
             with tempfile.TemporaryDirectory() as tmp:
                 out = events.export_report(tmp)
                 self.assertTrue(out.exists())
+                self.assertTrue(out.name.startswith("astral-report-"))
                 txt = out.read_text(encoding="utf-8")
                 self.assertNotIn("SECRET_TOKEN_XYZ", txt)
         finally:

@@ -210,7 +210,7 @@ def _write_log_file(ev: dict[str, Any]) -> None:
             limit = max(1, max_mb) * 1048576
             if path is None or _LOG_FILE["size"] > limit:
                 path = paths.app_dir() / (
-                    "czn-lite-session-%s.log" % time.strftime("%Y%m%d-%H%M%S")
+                    "astral-session-%s.log" % time.strftime("%Y%m%d-%H%M%S")
                 )
                 _LOG_FILE["path"] = path
                 fresh = not path.exists()
@@ -249,7 +249,7 @@ def export_report(out_dir: str | Path | None = None, revealed: bool | None = Non
     reveal_cfg = config.get_bool("launcher", "log", "export_reveal_secrets", default=False)
     reveal = reveal_cfg if revealed is None else bool(revealed)
     app_ver = str(config.get("app", "version", default="") or "")
-    name = "czn-lite-report-%s%s.txt" % (
+    name = "astral-report-%s%s.txt" % (
         (app_ver + "-") if app_ver else "",
         time.strftime("%Y%m%d-%H%M%S"),
     )

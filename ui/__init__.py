@@ -1,2 +1,2 @@
 # -*- coding: utf-8 -*-
-"""Flet UI package for CZN Launcher Lite."""
+"""Flet UI package for Astral."""

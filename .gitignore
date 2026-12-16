@@ -7,6 +7,9 @@ captcha_*.jpg
 last_required_info.json
 last_env.json
 game_stdout.log
+astral-log-*.txt
+astral-report-*.txt
+astral-session-*.log
 czn-lite-log-*.txt
 czn-lite-report-*.txt
 czn-lite-session-*.log

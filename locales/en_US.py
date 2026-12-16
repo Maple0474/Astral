@@ -291,7 +291,7 @@ MESSAGES: dict[str, str] = {
 
     # ---------------- GUI runtime log ----------------
     "gui.font_missing_cfg": "gui.font_file does not exist: {path}",
-    "gui.log.ready": "[*] czn-lite GUI ready (Flet)",
+    "gui.log.ready": "[*] Astral started (Flet UI)",
     "gui.log.cfg_builtin_only": "(built-in defaults only)",
     "gui.log.cfg_note": "[!] Config: {note}",
     "gui.log.ui_font": "[dbg] UI font: {font}",
@@ -579,7 +579,7 @@ MESSAGES: dict[str, str] = {
     "cli.dryrun_pipe_ok": "[+] Pipe handshake self-test OK (1000→2000→2001, 1001 receive-only)",
     "cli.dryrun_shellexec": "[+] ShellExecute params: file={file} dir={dir} (no arguments)",
     "cli.dryrun_exe_exists": "[+] {exe} exists: {exists}",
-    "cli.desc": "czn-lite console version (shares the core logic with the GUI)",
+    "cli.desc": "Astral console version (shares the core logic with the GUI)",
     "cli.arg_keepalive": "only run the pipe keep-alive service (for an already running game)",
     "cli.arg_dryrun": "self-test: check pipe handshake and environment assembly, no login / network",
     "cli.arg_offline": "offline: build diagnostics from state.json only, never rotates credentials",

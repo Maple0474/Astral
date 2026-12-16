@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-# CZN Launcher Lite —— Chaos Zero Nightmare（STOVE 版）第三方精简启动器
-# Copyright (C) 2026 CZN Launcher Lite contributors
+# Astral —— Chaos Zero Nightmare（STOVE 版）第三方精简启动器
+# Copyright (C) 2026 Astral contributors
 #
 # This program is free software: you can redistribute it and/or modify
 # it under the terms of the GNU General Public License as published by
@@ -14,7 +14,7 @@
 #
 # You should have received a copy of the GNU General Public License
 # along with this program.  If not, see <https://www.gnu.org/licenses/>.
-"""Single entrypoint for CZN Launcher Lite: initializes config/i18n and starts Flet UI."""
+"""Single entrypoint for Astral: initializes config/i18n and starts Flet UI."""
 from __future__ import annotations
 
 import os
