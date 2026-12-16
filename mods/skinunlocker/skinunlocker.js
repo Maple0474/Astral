@@ -1213,12 +1213,15 @@
     }
 
     var fallbackNames = [
-      'char_messenger_condition', 'char_messenger_char_list', 'char_messenger_group',
-      'char_messenger_chat', 'char_messenger_chat_list', 'char_messenger_story',
-      'char_messenger_script', 'char_messenger_room', 'char_messenger_talk',
-      'char_messenger_episode', 'char_messenger_event', 'char_messenger_message',
-      'char_messenger_reward', 'char_messenger_profile', 'char_messenger_unlock',
-      'char_messenger_info', 'char_messenger_data', 'char_messenger_dialog',
+      'char_messenger_condition', 'char_messenger_char_list', 'char_messenger_define',
+      'char_messenger_group', 'char_messenger_chat', 'char_messenger_chat_list',
+      'char_messenger_story', 'char_messenger_script', 'char_messenger_room',
+      'char_messenger_talk', 'char_messenger_episode', 'char_messenger_event',
+      'char_messenger_message', 'char_messenger_reward', 'char_messenger_profile',
+      'char_messenger_unlock', 'char_messenger_info', 'char_messenger_data',
+      'char_messenger_dialog', 'char_messenger_mission', 'char_messenger_event_define',
+      'char_messenger_choice', 'char_messenger_important', 'char_messenger_skin',
+      'messenger_define', 'messenger_mission', 'messenger_event_define', 'messenger_choice',
       'messenger_group', 'messenger_chat', 'messenger_condition', 'messenger_char_list',
       'messenger_story', 'messenger_talk', 'messenger_script', 'messenger_room',
       'messenger_event', 'messenger_profile', 'messenger_message', 'messenger_reward',
@@ -1321,8 +1324,11 @@
   function runSkinRefAudit(forceWrite) {
     var db = refs.db;
     if (!db) return null;
-    if (!forceWrite && !isVerboseLog() && readTextFile(AUDIT_FILE)) {
-      return null;
+    if (!forceWrite && !isVerboseLog()) {
+      var existingAudit = readTextFile(AUDIT_FILE);
+      if (existingAudit && existingAudit.indexOf('"auditSchema": 2') >= 0) {
+        return null;
+      }
     }
 
     var coreSkip = {
@@ -1417,7 +1423,54 @@
       } catch (_e8) {}
     }
 
+    var messengerUtilSnippets = {};
+    try {
+      var mu = G.MessengerUtil;
+      if (mu) {
+        var muFns = [
+          'isUnlockMessenger', 'getSkinMessengerDesc', 'isDefineOpen',
+          'getAbleDefineList', 'getCurrentDefineList', 'requestStartDefine',
+          'requestClearDefine', 'requestChoiceStory', 'requestClearMission',
+          'loadMessenger'
+        ];
+        for (var mui = 0; mui < muFns.length; mui++) {
+          var muf = muFns[mui];
+          if (typeof mu[muf] === 'function') {
+            messengerUtilSnippets[muf] = Function.prototype.toString.call(mu[muf]).slice(0, 1800);
+          }
+        }
+      }
+    } catch (_e9) {}
+
+    var messengerResIndexSnippets = {};
+    try {
+      var mri = G.MessengerResIndex;
+      if (mri) {
+        if (typeof mri === 'function') {
+          messengerResIndexSnippets.__ctor = Function.prototype.toString.call(mri).slice(0, 2000);
+        }
+        var mriOwn = Object.getOwnPropertyNames(mri);
+        for (var mi1 = 0; mi1 < mriOwn.length; mi1++) {
+          var mk1 = mriOwn[mi1];
+          if (typeof mri[mk1] === 'function') {
+            messengerResIndexSnippets['static.' + mk1] = Function.prototype.toString.call(mri[mk1]).slice(0, 1200);
+          }
+        }
+        if (mri.prototype) {
+          var mriProto = Object.getOwnPropertyNames(mri.prototype);
+          for (var mi2 = 0; mi2 < mriProto.length; mi2++) {
+            var mk2 = mriProto[mi2];
+            if (mk2 === 'constructor') continue;
+            if (typeof mri.prototype[mk2] === 'function') {
+              messengerResIndexSnippets['proto.' + mk2] = Function.prototype.toString.call(mri.prototype[mk2]).slice(0, 1200);
+            }
+          }
+        }
+      }
+    } catch (_e10) {}
+
     var report = {
+      auditSchema: 2,
       version: VERSION,
       generatedAt: Date.now(),
       tablesCheckedCount: tableNames.length,
@@ -1426,6 +1479,8 @@
       messengerAndVisitTables: messengerAndVisitTables,
       otherTablesWithSkinRefs: otherTablesWithSkinRefs,
       messengerGlobals: probeGlobal('messenger'),
+      messengerUtilSnippets: messengerUtilSnippets,
+      messengerResIndexSnippets: messengerResIndexSnippets,
       messengerCmds: messengerCmds,
       dbSurface: collectMemberSurface(db, true),
       dbMethodSnippets: dbMethodSnippets
