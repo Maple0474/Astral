@@ -1,4 +1,4 @@
-/* ==== SKINUNLOCKER-BEGIN 0.8.6-beta ==== */
+/* ==== SKINUNLOCKER-BEGIN 0.8.7-beta ==== */
 /* Strategy-2 SkinUnlocker:
  *   1. Active mode (!probe_mode && active_unlock, default ON):
  *      - Fail-closed gate: requires Network.prototype.query + NetQueryHandle.prototype.oncomplete hooked.
@@ -7,6 +7,7 @@
  *      - Excursion / Visit isolation: filters unowned skin-exclusive town_normal_visit rows and blocks unowned visit RPCs.
  *      - Intercepts character/set_char_skin & card_skin/(un)equip_card_skin RPCs locally (including vanilla unequip).
  *      - Fail-closed multiplay/battle payload scan: blocks multi_lobby/multi_battle/battle RPCs carrying unowned skin ids.
+ *      - Foreign partner isolation: never applies local char/card skins to other players' lobby/battle objects or during MultiplaySkinUtil resolution.
  *      - Hydrates load/user equipped_skins & card_skin_equip_entities[char].equip_info and overrides CharacterModel / CombatantSkinUtil / CardSkinUtil.
  *      - Gates battle model overrides strictly to battle-capable skins (Deluxe/Special or model_data/<skin>.srcs).
  *   2. Probe mode (probe_mode=true): 100% read-only DB catalog, symbol, and NetQuery capture.
@@ -19,7 +20,7 @@
   G.__CZN_SKINUNLOCKER_INSTALLED__ = true;
 
   var MOD_ID = 'skinunlocker';
-  var VERSION = '0.8.6-beta';
+  var VERSION = '0.8.7-beta';
   var CONFIG_FILE = 'skin_unlocker_config.json';
   var CATALOG_FILE = 'skin_unlocker_catalog.json';
   var SYMBOLS_FILE = 'skin_unlocker_symbols.json';
@@ -93,6 +94,7 @@
     blockedExcursionCount: 0,
     blockedAssetCount: 0,
     blockedMultiplayCount: 0,
+    inForeignSkinResolveDepth: 0,
     filteredVisitRowCount: 0,
     filteredAssetRowCount: 0,
     seenAssetTables: {},
@@ -487,6 +489,22 @@
     return found;
   }
 
+  function isForeignCharObject(obj) {
+    if (!obj || typeof obj !== 'object') return false;
+    if (Object.prototype.hasOwnProperty.call(obj, 'is_own')) {
+      var v = obj.is_own;
+      if (v === false || v === 0 || v === '0' || v === 'false' || v === 'FALSE') return true;
+    }
+    if (obj.user_id !== undefined && obj.user_id !== null && state.userId && String(obj.user_id) !== String(state.userId)) {
+      return true;
+    }
+    return false;
+  }
+
+  function isForeignContainerKey(key) {
+    return /^(peer_lobby|peer|partner|partners|participants|other_players|other_users|other_members)$/i.test(String(key || ''));
+  }
+
   function applyLocalCharSkinToLiveObjects(charId, skinId, rawParamVal) {
     var key = String(charId);
     var list = state.liveCharRefs[key];
@@ -496,6 +514,7 @@
     for (var i = 0; i < list.length; i++) {
       var obj = list[i];
       if (!obj || typeof obj !== 'object') continue;
+      if (isForeignCharObject(obj)) continue;
       var fields = findCharSkinFields(obj);
       if (skinId) {
         if (fields.indexOf('skin_model_id') < 0) {
@@ -2209,6 +2228,7 @@
 
   function registerLiveCharObject(obj, parentKey, forceAsCharacter) {
     if (!obj || typeof obj !== 'object') return '';
+    if (isForeignCharObject(obj)) return '';
     var rawId = obj.res_id !== undefined ? obj.res_id : (obj.char_res_id !== undefined ? obj.char_res_id : obj.char_id);
     if (rawId === undefined || rawId === null) return '';
     var numId = Number(rawId);
@@ -2341,9 +2361,10 @@
 
     var applied = 0;
     var captured = 0;
-    function walk(node, depth, parentKey) {
+    function walk(node, depth, parentKey, foreignScope) {
       if (!node || typeof node !== 'object' || depth > 4) return;
       if (Array.isArray(node)) {
+        if (foreignScope) return;
         var isCharArr = /^(characters|enter_chars|stage_chars|chars)$/i.test(parentKey || '');
         for (var i = 0; i < node.length && i < 300; i++) {
           var item = node[i];
@@ -2360,7 +2381,7 @@
         }
         return;
       }
-      var singleCid = registerLiveCharObject(node, parentKey, false);
+      var singleCid = foreignScope ? '' : registerLiveCharObject(node, parentKey, false);
       if (singleCid) {
         captured++;
         if (isActiveAllowed() && localCfg.charSkins[singleCid]) {
@@ -2371,10 +2392,11 @@
       for (var j = 0; j < ks.length; j++) {
         var k = ks[j];
         if (k === 'charSkins' || k === 'local_skin_unlocker' || k === 'items') continue;
-        walk(node[k], depth + 1, k);
+        var childForeign = foreignScope || isForeignContainerKey(k);
+        walk(node[k], depth + 1, k, childForeign);
       }
     }
-    try { walk(resp, 0, ''); } catch (_e) {}
+    try { walk(resp, 0, '', false); } catch (_e) {}
     if (applied > 0 || captured > 0) {
       state.hydratedFromSync += applied;
       if (isVerboseLog()) {
@@ -2653,6 +2675,28 @@
   }
 
   function hookSkinUIAndUtils() {
+    var MultiplaySkinUtil = G.MultiplaySkinUtil;
+    if (isObjOrFn(MultiplaySkinUtil)) {
+      var partnerMethods = ['getPartnerCharacters', 'getPartnerSkin', 'getPartnerCardSkin', 'toForeignCardSkin'];
+      for (var pi = 0; pi < partnerMethods.length; pi++) {
+        (function (pn) {
+          if (typeof MultiplaySkinUtil[pn] !== 'function' || MultiplaySkinUtil[pn].__suPartnerScoped) return;
+          var origPartner = MultiplaySkinUtil[pn];
+          var wrappedPartner = function () {
+            state.inForeignSkinResolveDepth++;
+            try {
+              return origPartner.apply(this, arguments);
+            } finally {
+              state.inForeignSkinResolveDepth = Math.max(0, state.inForeignSkinResolveDepth - 1);
+            }
+          };
+          wrappedPartner.__suPartnerScoped = true;
+          MultiplaySkinUtil[pn] = wrappedPartner;
+          state.spoofedTargets.push('MultiplaySkinUtil.' + pn);
+        })(partnerMethods[pi]);
+      }
+    }
+
     var SkinUICls = G.PageCharacterInfoSkinUI;
     if (isObjOrFn(SkinUICls) && SkinUICls.prototype) {
       var uiProto = SkinUICls.prototype;
@@ -2784,7 +2828,7 @@
       if (typeof CardSkinUtil.getEquippedSkinResForCard === 'function' && !CardSkinUtil.getEquippedSkinResForCard.__suWrapped) {
         var origEqRes = CardSkinUtil.getEquippedSkinResForCard;
         var wrappedEqRes = function (cardArg) {
-          if (isActiveAllowed()) {
+          if (isActiveAllowed() && state.inForeignSkinResolveDepth === 0) {
             var cid = extractIdValue(cardArg);
             var localSkin = cid ? localCfg.cardSkins[cid] : '';
             if (localSkin && refs.db && typeof refs.db.get === 'function') {
@@ -2811,7 +2855,7 @@
           state.loggedArgShapes.getModelToken = true;
           log('UI CharacterModel.getModelToken args=' + safeStringify(Array.prototype.slice.call(arguments, 0, 3), 240) + ' res=' + safeStringify(origRes, 120));
         }
-        if (!isActiveAllowed()) return origRes;
+        if (!isActiveAllowed() || state.inForeignSkinResolveDepth > 0) return origRes;
         var charId = extractCharIdValue(arguments[0]);
         var localSkin = charId ? localCfg.charSkins[charId] : '';
         if (!localSkin || !isSkinValidForChar(charId, localSkin)) return origRes;
@@ -2842,7 +2886,7 @@
               state.loggedArgShapes[mname] = true;
               log('UI CombatantSkinUtil.' + mname + ' args=' + safeStringify(Array.prototype.slice.call(arguments, 0, 3), 240) + ' res=' + safeStringify(origRes, 140));
             }
-            if (!isActiveAllowed()) return origRes;
+            if (!isActiveAllowed() || state.inForeignSkinResolveDepth > 0) return origRes;
             var charId = extractCharIdValue(arguments[0]);
             var localSkin = charId ? localCfg.charSkins[charId] : '';
             if (!localSkin || !isSkinValidForChar(charId, localSkin)) return origRes;
@@ -3189,6 +3233,7 @@
         blockedExcursionCount: state.blockedExcursionCount,
         blockedAssetCount: state.blockedAssetCount,
         blockedMultiplayCount: state.blockedMultiplayCount,
+        inForeignSkinResolveDepth: state.inForeignSkinResolveDepth,
         filteredVisitRowCount: state.filteredVisitRowCount,
         filteredAssetRowCount: state.filteredAssetRowCount,
         seenAssetTables: Object.keys(state.seenAssetTables),
@@ -3221,4 +3266,4 @@
 
   log('READY version=' + state.version + ' probe_mode=' + opts.probe_mode + ' active_unlock=' + opts.active_unlock + ' log_all=' + opts.log_all_netquery);
 })();
-/* ==== SKINUNLOCKER-END 0.8.6-beta ==== */
+/* ==== SKINUNLOCKER-END 0.8.7-beta ==== */
