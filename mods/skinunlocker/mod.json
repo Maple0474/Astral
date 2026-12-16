@@ -2,7 +2,7 @@
   "id": "skinunlocker",
   "name": "SkinUnlocker 本地皮肤解锁",
   "author": "Astral",
-  "version": "0.9.0-beta",
+  "version": "0.9.1-beta",
   "description": "方案二本地皮肤解锁模组：向客户端本地注入皮肤拥有权、通过多层 Fail-Closed 拦截阻断原生换装发包、隔离未拥有皮肤专属 Excursion、头像/名片/贴纸/SaveData样式及大厅资产并分级回退非战斗皮肤模型；联机/战斗发包增加未拥有皮肤 ID 递归扫描与阻断；联机伙伴对象与 MultiplaySkinUtil 解析链路隔离，对方皮肤按服务器数据正常显示；穿戴记录按 user_id 隔离保存在本地 skin_unlocker_config.json（启用时请关闭 SkinRender）。",
   "order": 60,
   "entry": "skinunlocker.js",

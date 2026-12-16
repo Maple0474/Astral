@@ -202,6 +202,7 @@ class TestModloaderComposer(unittest.TestCase):
             self.assertIn("isForeignOnlyCharId", composed)
             self.assertIn("resolveLocalCardSkin", composed)
             self.assertIn("CARD-SKIN", composed)
+            self.assertNotIn("extractCharIdFromCardId", composed)
             self.assertIn("set_profile_portrait", composed)
             self.assertIn("savedata_bookmark_style", composed)
             self.assertIn("style_bookmark_save", composed)

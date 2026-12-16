@@ -1,4 +1,4 @@
-/* ==== SKINUNLOCKER-BEGIN 0.9.0-beta ==== */
+/* ==== SKINUNLOCKER-BEGIN 0.9.1-beta ==== */
 /* Strategy-2 SkinUnlocker:
  *   1. Active mode (!probe_mode && active_unlock, default ON):
  *      - Fail-closed gate: requires Network.prototype.query + NetQueryHandle.prototype.oncomplete hooked.
@@ -20,7 +20,7 @@
   G.__CZN_SKINUNLOCKER_INSTALLED__ = true;
 
   var MOD_ID = 'skinunlocker';
-  var VERSION = '0.9.0-beta';
+  var VERSION = '0.9.1-beta';
   var CONFIG_FILE = 'skin_unlocker_config.json';
   var CATALOG_FILE = 'skin_unlocker_catalog.json';
   var SYMBOLS_FILE = 'skin_unlocker_symbols.json';
@@ -548,31 +548,13 @@
     }
   }
 
-  function extractCharIdFromCardId(cardId) {
-    var m = /^c_(\d+)_/i.exec(String(cardId || '').trim());
-    return m ? m[1] : '';
-  }
-
   function resolveLocalCardSkin(cardId) {
     var cid = String(cardId || '').trim();
     if (!cid) return '';
     if (Object.prototype.hasOwnProperty.call(localCfg.cardSkins, cid) && localCfg.cardSkins[cid]) {
       return String(localCfg.cardSkins[cid]);
     }
-    var charId = extractCharIdFromCardId(cid);
-    if (!charId) return '';
-    if (isForeignOnlyCharId(charId)) return '';
-    var prefix = 'c_' + charId + '_';
-    var keys = Object.keys(localCfg.cardSkins);
-    var skin = '';
-    for (var i = 0; i < keys.length; i++) {
-      if (keys[i].indexOf(prefix) !== 0) continue;
-      var s = String(localCfg.cardSkins[keys[i]] || '').trim();
-      if (!s) continue;
-      if (!skin) skin = s;
-      else if (skin !== s) return '';
-    }
-    return skin;
+    return '';
   }
 
   function collectForeignCharIdsFromNode(node, depth) {
@@ -3442,4 +3424,4 @@
 
   log('READY version=' + state.version + ' probe_mode=' + opts.probe_mode + ' active_unlock=' + opts.active_unlock + ' log_all=' + opts.log_all_netquery);
 })();
-/* ==== SKINUNLOCKER-END 0.9.0-beta ==== */
+/* ==== SKINUNLOCKER-END 0.9.1-beta ==== */
