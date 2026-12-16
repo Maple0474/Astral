@@ -1,4 +1,4 @@
-/* ==== SKINUNLOCKER-BEGIN 0.4.0-alpha ==== */
+/* ==== SKINUNLOCKER-BEGIN 0.5.0-alpha ==== */
 /* Experimental Strategy-2 SkinUnlocker:
  *   1. Probe mode (probe_mode=true): 100% read-only DB catalog, symbol, and NetQuery capture.
  *   2. Active mode (!probe_mode && active_unlock):
@@ -6,8 +6,8 @@
  *      - Injects synthetic ITEM_CHAR_SKIN / ITEM_CARD_SKIN ownership on item/get_item_list.
  *      - Intercepts character/set_char_skin & card_skin/(un)equip_card_skin RPCs locally.
  *      - Returns a NetQueryHandle-compatible thenable (.promise() + then/catch) fake response.
- *      - Hydrates live character entities on load/user and mutates live objects + CombatantSkinUtil / CardSkinUtil.
- *      - Persists equipped charSkins / cardSkins solely in local skin_unlocker_config.json.
+ *      - Gates battle model overrides strictly to battle-capable skins (Deluxe/Special or model_data/<skin>.srcs).
+ *      - Dynamically detects character skin fields and persists equipped skins locally in skin_unlocker_config.json.
  */
 (function () {
   'use strict';
@@ -17,7 +17,7 @@
   G.__CZN_SKINUNLOCKER_INSTALLED__ = true;
 
   var MOD_ID = 'skinunlocker';
-  var VERSION = '0.4.0-alpha';
+  var VERSION = '0.5.0-alpha';
   var CONFIG_FILE = 'skin_unlocker_config.json';
   var CATALOG_FILE = 'skin_unlocker_catalog.json';
   var SYMBOLS_FILE = 'skin_unlocker_symbols.json';
@@ -32,6 +32,7 @@
   var SKIN_EQUIP_CMD_RE = /(?:skin|costume).*(?:equip|set|change|wear|apply|select|update|save|unequip|clear)|(?:equip|set|change|wear|apply|select|update|save|unequip|clear).*(?:skin|costume)/i;
   var READONLY_SUBCMD_RE = /^(get_list|get_item_list|lobby_update|history|gacha_run|get_state|get_visit_list|load_sort_setting|sync_mission|user|touch_to_start|client_resdb_override)$/i;
   var SKIN_PARAM_KEY_RE = /^(skin_id|combatant_skin_id|char_skin_id|card_skin_id|skin_model_id|model_id|costume_id)$/i;
+  var CHAR_SKIN_FIELD_RE = /(skin_model|char_skin|skin_id|costume_id|equip_skin|skin)/i;
   var OWNERSHIP_METHOD_RE = /^(has|is|check|getOwned|canEquip|isUnlocked).*Skin/i;
   var FN_PROTO_SKIP = { call: 1, apply: 1, bind: 1, toString: 1, constructor: 1 };
 
@@ -65,7 +66,10 @@
     inCardSkinEquipDepth: 0,
     lastConfirmTs: 0,
     loggedRealQueryRet: false,
-    loggedCharEntityKeys: false,
+    loggedCharParentKeys: {},
+    discoveredCharSkinKeys: [],
+    skippedBattleSkins: {},
+    battleSkinCache: {},
     liveCharRefs: {},
     liveCharDefaults: {},
     uiContext: {
@@ -81,7 +85,7 @@
   };
 
   var catalog = {
-    version: 4,
+    version: 5,
     generatedAt: 0,
     tables: {},
     skinById: {},
@@ -280,19 +284,34 @@
     return true;
   }
 
+  function findCharSkinFields(obj) {
+    var found = [];
+    if (!obj || typeof obj !== 'object') return found;
+    var ks = Object.keys(obj);
+    for (var i = 0; i < ks.length; i++) {
+      var k = ks[i];
+      if (/card_skin|skin_item/i.test(k)) continue;
+      if (CHAR_SKIN_FIELD_RE.test(k)) found.push(k);
+    }
+    return found;
+  }
+
   function applyLocalCharSkinToLiveObjects(charId, skinId) {
-    var list = state.liveCharRefs[String(charId)];
+    var key = String(charId);
+    var list = state.liveCharRefs[key];
     if (!list || !list.length) return 0;
-    var defVal = state.liveCharDefaults[String(charId)];
-    var targetVal = skinId ? String(skinId) : (defVal !== undefined ? defVal : '');
+    var defs = state.liveCharDefaults[key] || {};
     var count = 0;
     for (var i = 0; i < list.length; i++) {
       var obj = list[i];
       if (!obj || typeof obj !== 'object') continue;
-      if ('skin_model_id' in obj) { obj.skin_model_id = targetVal; count++; }
-      if ('skin_id' in obj) { obj.skin_id = targetVal; count++; }
-      if ('equip_skin_id' in obj) { obj.equip_skin_id = targetVal; count++; }
-      if ('costume_id' in obj) { obj.costume_id = targetVal; count++; }
+      var fields = findCharSkinFields(obj);
+      for (var fi = 0; fi < fields.length; fi++) {
+        var f = fields[fi];
+        var targetVal = skinId ? String(skinId) : (defs[f] !== undefined ? defs[f] : '');
+        obj[f] = targetVal;
+        count++;
+      }
     }
     return count;
   }
@@ -325,6 +344,43 @@
     }
     saveConfig();
     return true;
+  }
+
+  function hasBattleModelForSkin(skinId) {
+    var sid = String(skinId || '').trim();
+    if (!sid) return false;
+    if (Object.prototype.hasOwnProperty.call(state.battleSkinCache, sid)) {
+      return state.battleSkinCache[sid];
+    }
+
+    var capable = false;
+    var row = catalog.skinById[sid];
+    if (row) {
+      var rar = String(row.rarity || '');
+      if (rar === 'RARITY_DELUXE' || rar === 'RARITY_SPECIAL' || row.sandbox_show === 'YES') {
+        capable = true;
+      }
+    }
+
+    if (!capable) {
+      var cu = G.CombatantSkinUtil;
+      try {
+        if (cu && typeof cu.isDeluxe === 'function' && cu.isDeluxe(sid)) capable = true;
+        else if (cu && typeof cu.isSpecial === 'function' && cu.isSpecial(sid)) capable = true;
+      } catch (_e) {}
+    }
+
+    if (!capable) {
+      var fu = getFU();
+      if (fu && typeof fu.isFileExist === 'function') {
+        try {
+          if (fu.isFileExist('model_data/' + sid + '.srcs')) capable = true;
+        } catch (_e2) {}
+      }
+    }
+
+    state.battleSkinCache[sid] = capable;
+    return capable;
   }
 
   function redactValue(val, depth) {
@@ -883,30 +939,41 @@
     log('NET injected synthetic skin items=' + injected + ' realOwned=' + JSON.stringify(realOwned));
   }
 
-  function registerLiveCharObject(obj) {
-    if (!obj || typeof obj !== 'object') return false;
+  function registerLiveCharObject(obj, parentKey) {
+    if (!obj || typeof obj !== 'object') return '';
     var rawId = obj.res_id !== undefined ? obj.res_id : (obj.char_res_id !== undefined ? obj.char_res_id : obj.char_id);
-    if (rawId === undefined || rawId === null) return false;
+    if (rawId === undefined || rawId === null) return '';
     var numId = Number(rawId);
-    if (isNaN(numId) || numId < 1000) return false;
-    var hasSkinKey = ('skin_model_id' in obj) || ('skin_id' in obj) || ('equip_skin_id' in obj) || ('costume_id' in obj);
-    if (!hasSkinKey) return false;
+    if (isNaN(numId) || numId < 1000) return '';
+
+    var ptag = parentKey || 'object';
+    if (!state.loggedCharParentKeys[ptag]) {
+      state.loggedCharParentKeys[ptag] = true;
+      log('NET charKeys(' + ptag + ')=' + JSON.stringify(Object.keys(obj)));
+    }
+
+    var skinFields = findCharSkinFields(obj);
+    if (!skinFields.length) return '';
+
+    for (var fi = 0; fi < skinFields.length; fi++) {
+      if (state.discoveredCharSkinKeys.indexOf(skinFields[fi]) < 0) {
+        state.discoveredCharSkinKeys.push(skinFields[fi]);
+      }
+    }
 
     var key = String(rawId);
-    if (!state.loggedCharEntityKeys) {
-      state.loggedCharEntityKeys = true;
-      log('NET charEntity keys=' + safeStringify(Object.keys(obj), 320));
-    }
     if (!state.liveCharRefs[key]) state.liveCharRefs[key] = [];
     if (state.liveCharRefs[key].indexOf(obj) < 0) {
       state.liveCharRefs[key].push(obj);
     }
-    if (state.liveCharDefaults[key] === undefined) {
-      if ('skin_model_id' in obj) state.liveCharDefaults[key] = obj.skin_model_id;
-      else if ('skin_id' in obj) state.liveCharDefaults[key] = obj.skin_id;
-      else if ('equip_skin_id' in obj) state.liveCharDefaults[key] = obj.equip_skin_id;
+    if (!state.liveCharDefaults[key]) state.liveCharDefaults[key] = {};
+    for (var di = 0; di < skinFields.length; di++) {
+      var sf = skinFields[di];
+      if (!Object.prototype.hasOwnProperty.call(state.liveCharDefaults[key], sf)) {
+        state.liveCharDefaults[key][sf] = obj[sf];
+      }
     }
-    return true;
+    return key;
   }
 
   function hydrateSyncPayload(cmd, subCmd, resp) {
@@ -940,25 +1007,20 @@
           var item = node[i];
           if (item && typeof item === 'object') {
             if (!state.userId && item.user_id) state.userId = String(item.user_id);
-            if (registerLiveCharObject(item)) {
+            var cid = registerLiveCharObject(item, parentKey);
+            if (cid) {
               captured++;
-              var cid = String(item.res_id !== undefined ? item.res_id : (item.char_res_id !== undefined ? item.char_res_id : item.char_id));
               if (isActiveAllowed() && localCfg.charSkins[cid]) {
                 applied += applyLocalCharSkinToLiveObjects(cid, localCfg.charSkins[cid]);
-              }
-            } else if (parentKey && /char|combatant|unit/i.test(parentKey) && i === 0 && !state.loggedCharEntityKeys) {
-              var sampleCid = item.res_id !== undefined ? item.res_id : (item.char_res_id !== undefined ? item.char_res_id : item.char_id);
-              if (sampleCid && Number(sampleCid) >= 1000) {
-                log('NET charCandidate(' + parentKey + ') keys=' + safeStringify(Object.keys(item), 320));
               }
             }
           }
         }
         return;
       }
-      if (registerLiveCharObject(node)) {
+      var singleCid = registerLiveCharObject(node, parentKey);
+      if (singleCid) {
         captured++;
-        var singleCid = String(node.res_id !== undefined ? node.res_id : (node.char_res_id !== undefined ? node.char_res_id : node.char_id));
         if (isActiveAllowed() && localCfg.charSkins[singleCid]) {
           applied += applyLocalCharSkinToLiveObjects(singleCid, localCfg.charSkins[singleCid]);
         }
@@ -1289,6 +1351,7 @@
 
     var CombatantSkinUtil = G.CombatantSkinUtil;
     if (isObjOrFn(CombatantSkinUtil)) {
+      var battleOnlyGetters = { getBattleSkin: 1, getBattleModel: 1, resolveModelDataToken: 1 };
       var overrideSkinGetters = ['getUISkinId', 'getBattleSkin', 'getDirectionSkin', 'getBattleModel', 'resolveModelDataToken'];
       for (var gi = 0; gi < overrideSkinGetters.length; gi++) {
         (function (mname) {
@@ -1304,6 +1367,15 @@
             var charId = extractCharIdValue(arguments[0]);
             var localSkin = charId ? localCfg.charSkins[charId] : '';
             if (!localSkin) return origRes;
+
+            if (battleOnlyGetters[mname] && !hasBattleModelForSkin(localSkin)) {
+              if (!state.skippedBattleSkins[localSkin]) {
+                state.skippedBattleSkins[localSkin] = true;
+                log('UI skip ' + mname + ' for non-battle skin ' + localSkin + ' (rarity lacks battle .srcs; keeping animated base model)');
+              }
+              return origRes;
+            }
+
             if (origRes && typeof origRes === 'object' && refs.db && typeof refs.db.get === 'function') {
               try {
                 var row = refs.db.get('combatant_skin_model', localSkin);
@@ -1627,6 +1699,8 @@
         injectedSkinItemsCount: state.injectedSkinItemsCount,
         blockedCount: state.blockedCount,
         hydratedFromSync: state.hydratedFromSync,
+        discoveredCharSkinKeys: state.discoveredCharSkinKeys,
+        battleSkinCache: state.battleSkinCache,
         liveCharsTracked: Object.keys(state.liveCharRefs),
         uiContext: state.uiContext,
         catalogSummary: state.catalogSummary,
@@ -1634,6 +1708,7 @@
         cardSkins: localCfg.cardSkins
       };
     },
+    hasBattleModel: hasBattleModelForSkin,
     dump: dumpAll,
     reloadConfig: reloadConfig,
     setCharSkin: setCharSkin,
@@ -1645,4 +1720,4 @@
 
   log('READY version=' + state.version + ' probe_mode=' + opts.probe_mode + ' active_unlock=' + opts.active_unlock + ' log_all=' + opts.log_all_netquery);
 })();
-/* ==== SKINUNLOCKER-END 0.4.0-alpha ==== */
+/* ==== SKINUNLOCKER-END 0.5.0-alpha ==== */
