@@ -1,4 +1,4 @@
-/* ==== SKINUNLOCKER-BEGIN 0.8.4-beta ==== */
+/* ==== SKINUNLOCKER-BEGIN 0.8.5-beta ==== */
 /* Strategy-2 SkinUnlocker:
  *   1. Active mode (!probe_mode && active_unlock, default ON):
  *      - Fail-closed gate: requires Network.prototype.query + NetQueryHandle.prototype.oncomplete hooked.
@@ -18,7 +18,7 @@
   G.__CZN_SKINUNLOCKER_INSTALLED__ = true;
 
   var MOD_ID = 'skinunlocker';
-  var VERSION = '0.8.4-beta';
+  var VERSION = '0.8.5-beta';
   var CONFIG_FILE = 'skin_unlocker_config.json';
   var CATALOG_FILE = 'skin_unlocker_catalog.json';
   var SYMBOLS_FILE = 'skin_unlocker_symbols.json';
@@ -42,7 +42,7 @@
   var LOCKED_COND_SENTINEL = '__su_locked_unowned_skin__';
   var ASSET_TABLE_RE = /(portrait|profile|business_card|honor|outline|title|medal|lobby|emblem|avatar|frame|banner|visit|messenger|sticker|emoji|illust|cutin|background|bg|deco|style|savedata|bookmark|stamp|badge)/i;
   var EMBED_SKIN_TABLE_RE = /(portrait|profile|business_card|honor|outline|title|medal|avatar|frame|lobby|sticker|deco|style|savedata|bookmark|stamp|badge)/i;
-  var PROFILE_WRITE_SUBCMD_RE = /^(set_profile_portrait|set_profile_outline|set_profile_title|update_profile_style|update_medal)$/i;
+  var PROFILE_WRITE_SUBCMD_RE = /^(set_profile_portrait|set_profile_outline|set_profile_title|update_profile_style|update_medal|update_representative_cards)$/i;
   var ITEM_STYLE_WRITE_SUBCMD_RE = /^(savedata_bookmark_style|style_bookmark_save|savedata_style_save|save_savedata_style|update_savedata_style|set_sticker|save_sticker|update_sticker)$/i;
   var CORE_SKIN_TABLES = {
     combatant_skin_model: 1,
@@ -1890,10 +1890,11 @@
     var c = String(cmd || '');
     var p = params && typeof params === 'object' ? params : {};
     var sub = p.cmd !== undefined ? String(p.cmd) : '';
-    var isTarget = (c === 'business_card' && PROFILE_WRITE_SUBCMD_RE.test(sub)) ||
+    var isProfileHost = (c === 'business_card' || c === 'friend' || c === 'profile');
+    var isTarget = (isProfileHost && PROFILE_WRITE_SUBCMD_RE.test(sub)) ||
       (c === 'lobby' && sub === 'apply_lobby_setting') ||
-      ((c === 'item' || c === 'savedata' || c === 'business_card') && ITEM_STYLE_WRITE_SUBCMD_RE.test(sub)) ||
-      (/(sticker|style|deco)/i.test(sub) && !READONLY_SUBCMD_RE.test(sub) && (c === 'item' || c === 'savedata' || c === 'business_card' || c === 'profile'));
+      ((c === 'item' || c === 'savedata' || c === 'business_card' || c === 'friend') && ITEM_STYLE_WRITE_SUBCMD_RE.test(sub)) ||
+      (/(sticker|style|deco)/i.test(sub) && !READONLY_SUBCMD_RE.test(sub) && (c === 'item' || c === 'savedata' || isProfileHost));
     if (!isTarget) return '';
     return findUnownedSkinReasonInValue(p, 0);
   }
@@ -1985,10 +1986,11 @@
     var c = String(cmd || '');
     var p = params && typeof params === 'object' ? params : {};
     var sub = p.cmd !== undefined ? String(p.cmd) : '';
-    var isTarget = (c === 'business_card' && PROFILE_WRITE_SUBCMD_RE.test(sub)) ||
+    var isProfileHost = (c === 'business_card' || c === 'friend' || c === 'profile');
+    var isTarget = (isProfileHost && PROFILE_WRITE_SUBCMD_RE.test(sub)) ||
       (c === 'lobby' && sub === 'apply_lobby_setting') ||
-      ((c === 'item' || c === 'savedata' || c === 'business_card') && ITEM_STYLE_WRITE_SUBCMD_RE.test(sub)) ||
-      (/(sticker|style|deco)/i.test(sub) && !READONLY_SUBCMD_RE.test(sub) && (c === 'item' || c === 'savedata' || c === 'business_card' || c === 'profile'));
+      ((c === 'item' || c === 'savedata' || c === 'business_card' || c === 'friend') && ITEM_STYLE_WRITE_SUBCMD_RE.test(sub)) ||
+      (/(sticker|style|deco)/i.test(sub) && !READONLY_SUBCMD_RE.test(sub) && (c === 'item' || c === 'savedata' || isProfileHost));
     if (!isTarget) return '';
     return findUnownedSkinReasonInValue(p, 0);
   }
@@ -3141,4 +3143,4 @@
 
   log('READY version=' + state.version + ' probe_mode=' + opts.probe_mode + ' active_unlock=' + opts.active_unlock + ' log_all=' + opts.log_all_netquery);
 })();
-/* ==== SKINUNLOCKER-END 0.8.4-beta ==== */
+/* ==== SKINUNLOCKER-END 0.8.5-beta ==== */
