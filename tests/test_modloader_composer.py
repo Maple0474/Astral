@@ -153,6 +153,50 @@ class TestModloaderComposer(unittest.TestCase):
             ok, err = check_js_syntax(composed)
             self.assertTrue(ok, err)
 
+    def test_skinunlocker_mod_discover_options_and_compose(self):
+        repo_mods = Path(__file__).resolve().parent.parent / "mods"
+        manifests = discover_mods(repo_mods)
+        manifest = next((m for m in manifests if m.id == "skinunlocker"), None)
+        self.assertIsNotNone(manifest)
+        assert manifest is not None
+        self.assertFalse(manifest.default_enabled)
+        self.assertEqual(manifest.order, 60)
+        self.assertEqual(
+            tuple(opt.key for opt in manifest.options),
+            ("probe_mode", "active_unlock", "log_all_netquery"),
+        )
+        defaults = {opt.key: opt.default for opt in manifest.options}
+        self.assertEqual(
+            defaults,
+            {"probe_mode": False, "active_unlock": True, "log_all_netquery": False},
+        )
+
+        speedmod_manifest = next(m for m in manifests if m.id == "speedmod")
+        for opts in (
+            {},
+            {"probe_mode": True, "active_unlock": False, "log_all_netquery": True},
+            {"probe_mode": False, "active_unlock": True, "log_all_netquery": False},
+        ):
+            states = {
+                "speedmod": {"enabled": True},
+                "skinunlocker": {"enabled": True, "options": opts},
+            }
+            enabled = resolve_enabled_mods([speedmod_manifest, manifest], states)
+            composed, loaded = compose_speedmod_js(enabled, states, RUNTIME_JS)
+            self.assertEqual(loaded, ["speedmod", "skinunlocker"])
+            self.assertIn("MOD-BEGIN skinunlocker", composed)
+            self.assertIn("skin_unlocker_config.json", composed)
+            self.assertIn("bindActiveUser", composed)
+            self.assertIn("equip_info", composed)
+            self.assertNotIn("__SKIN_TABLE__", composed)
+            self.assertNotIn("/* __INJECT_T2S_DICT__ */", composed)
+            self.assertNotIn("@V@", composed)
+            ok_py, err_py = validate_js_source(composed)
+            self.assertTrue(ok_py, err_py)
+            if shutil.which("node"):
+                ok, err = check_js_syntax(composed)
+                self.assertTrue(ok, err)
+
     def test_pure_python_js_validator_and_no_node_subprocess(self):
         self.assertTrue(validate_js_source("var r = /['\"({]/g; const s = `hi ${1 + (2)}`;")[0])
         self.assertFalse(validate_js_source("   ")[0])

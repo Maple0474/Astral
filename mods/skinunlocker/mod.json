@@ -1,0 +1,31 @@
+{
+  "id": "skinunlocker",
+  "name": "SkinUnlocker 本地皮肤解锁",
+  "author": "Astral",
+  "version": "0.8.0-beta",
+  "description": "方案二本地皮肤解锁模组：向客户端本地注入皮肤拥有权、通过多层 Fail-Closed 拦截阻断原生换装发包、过滤未拥有皮肤专属 Excursion 并分级回退非战斗皮肤模型；穿戴记录按 user_id 隔离保存在本地 skin_unlocker_config.json（启用时请关闭 SkinRender）。",
+  "order": 60,
+  "entry": "skinunlocker.js",
+  "default_enabled": false,
+  "templates": {},
+  "options": [
+    {
+      "key": "probe_mode",
+      "type": "bool",
+      "default": false,
+      "label": "探针模式（只读抓符号/表结构/换装协议，不改拥有权不拦包）"
+    },
+    {
+      "key": "active_unlock",
+      "type": "bool",
+      "default": true,
+      "label": "启用本地解锁与拦截（需关闭探针模式；未挂上发送拦截时自动熔断）"
+    },
+    {
+      "key": "log_all_netquery",
+      "type": "bool",
+      "default": false,
+      "label": "详细调试日志（记录 NetQuery 收发与表目录快照，自动脱敏）"
+    }
+  ]
+}
