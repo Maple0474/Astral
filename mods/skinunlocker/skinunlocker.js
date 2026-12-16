@@ -1,4 +1,4 @@
-/* ==== SKINUNLOCKER-BEGIN 0.8.5-beta ==== */
+/* ==== SKINUNLOCKER-BEGIN 0.8.6-beta ==== */
 /* Strategy-2 SkinUnlocker:
  *   1. Active mode (!probe_mode && active_unlock, default ON):
  *      - Fail-closed gate: requires Network.prototype.query + NetQueryHandle.prototype.oncomplete hooked.
@@ -6,6 +6,7 @@
  *      - Injects synthetic ITEM_CHAR_SKIN / ITEM_CARD_SKIN ownership on item/get_item_list.
  *      - Excursion / Visit isolation: filters unowned skin-exclusive town_normal_visit rows and blocks unowned visit RPCs.
  *      - Intercepts character/set_char_skin & card_skin/(un)equip_card_skin RPCs locally (including vanilla unequip).
+ *      - Fail-closed multiplay/battle payload scan: blocks multi_lobby/multi_battle/battle RPCs carrying unowned skin ids.
  *      - Hydrates load/user equipped_skins & card_skin_equip_entities[char].equip_info and overrides CharacterModel / CombatantSkinUtil / CardSkinUtil.
  *      - Gates battle model overrides strictly to battle-capable skins (Deluxe/Special or model_data/<skin>.srcs).
  *   2. Probe mode (probe_mode=true): 100% read-only DB catalog, symbol, and NetQuery capture.
@@ -18,7 +19,7 @@
   G.__CZN_SKINUNLOCKER_INSTALLED__ = true;
 
   var MOD_ID = 'skinunlocker';
-  var VERSION = '0.8.5-beta';
+  var VERSION = '0.8.6-beta';
   var CONFIG_FILE = 'skin_unlocker_config.json';
   var CATALOG_FILE = 'skin_unlocker_catalog.json';
   var SYMBOLS_FILE = 'skin_unlocker_symbols.json';
@@ -91,6 +92,7 @@
     blockedVisitIds: {},
     blockedExcursionCount: 0,
     blockedAssetCount: 0,
+    blockedMultiplayCount: 0,
     filteredVisitRowCount: 0,
     filteredAssetRowCount: 0,
     seenAssetTables: {},
@@ -1940,6 +1942,58 @@
     return false;
   }
 
+  function findUnownedSkinRefDeep(val, depth) {
+    if (val === null || val === undefined || depth > 8) return '';
+    if (typeof val === 'string' || typeof val === 'number') {
+      var sv = String(val).trim();
+      if (!sv) return '';
+      var assetEnt = state.skinLinkedAssetIndex[sv];
+      if (assetEnt && isSkinItemOrModelUnowned(assetEnt.skinItemId, assetEnt.skinModelId)) {
+        return 'asset:' + assetEnt.table + ':' + sv;
+      }
+      if (catalog.skinToItemId[sv] && !state.realOwnedLookup[catalog.skinToItemId[sv]]) {
+        return 'skinModel:' + sv + '->' + catalog.skinToItemId[sv];
+      }
+      if ((catalog.charSkinItemIds[sv] || catalog.cardSkinItemIds[sv]) && !state.realOwnedLookup[sv]) {
+        return 'skinItem:' + sv;
+      }
+      if (typeof val === 'string') {
+        var embModel = matchSkinModelInString(sv);
+        if (embModel && catalog.skinToItemId[embModel] && !state.realOwnedLookup[catalog.skinToItemId[embModel]]) {
+          return 'embeddedSkinModel:' + embModel + ' in ' + sv;
+        }
+      }
+      return '';
+    }
+    if (Array.isArray(val)) {
+      for (var i = 0; i < val.length && i < 256; i++) {
+        var r1 = findUnownedSkinRefDeep(val[i], depth + 1);
+        if (r1) return r1;
+      }
+      return '';
+    }
+    if (typeof val === 'object') {
+      var ks = Object.keys(val);
+      for (var j = 0; j < ks.length && j < 128; j++) {
+        if (ks[j] === 'cmd') continue;
+        var r2 = findUnownedSkinRefDeep(val[ks[j]], depth + 1);
+        if (r2) return r2;
+      }
+    }
+    return '';
+  }
+
+  function matchBlockedMultiplaySkinPayload(cmd, params) {
+    if (!isActiveAllowed()) return '';
+    if (!state.injectedSkinItemsCount) return '';
+    var c = String(cmd || '');
+    var p = params && typeof params === 'object' ? params : {};
+    var sub = p.cmd !== undefined ? String(p.cmd) : '';
+    if (!(c === 'multi_lobby' || c === 'multi_battle' || c === 'battle')) return '';
+    if (READONLY_SUBCMD_RE.test(sub)) return '';
+    return findUnownedSkinRefDeep(p, 0);
+  }
+
   function findUnownedSkinReasonInValue(val, depth) {
     if (val === null || val === undefined || depth > 4) return '';
     if (typeof val === 'string' || typeof val === 'number') {
@@ -2353,6 +2407,22 @@
       }
 
       var subCmd = params && params.cmd !== undefined ? String(params.cmd) : '';
+      var isMpAudit = (cmd === 'multi_lobby') ||
+        (cmd === 'battle' && /^(prebattle_start|battle_start)$/i.test(subCmd)) ||
+        (isVerboseLog() && (cmd === 'multi_battle' || cmd === 'multi_lobby' || cmd === 'battle'));
+      if (isMpAudit) {
+        var mpAuditLeak = isActiveAllowed() ? findUnownedSkinRefDeep(params, 0) : '';
+        recordNetEvent({
+          dir: 'OUT-MP',
+          ts: Date.now(),
+          via: label,
+          cmd: cmd,
+          subCmd: subCmd,
+          leak: mpAuditLeak,
+          params: redactValue(params, 0)
+        });
+        log('MP-OUT [' + label + '] cmd=' + cmd + (subCmd ? ' sub=' + subCmd : '') + ' leak=' + (mpAuditLeak || 'none') + ' params=' + safeStringify(params, 1200));
+      }
       var shouldLog = isVerboseLog() || state.inSkinConfirmDepth > 0;
       if (shouldLog && (cmd || subCmd)) {
         recordNetEvent({
@@ -2380,6 +2450,13 @@
         state.blockedAssetCount++;
         log('BLOCKED-UNOWNED-ASSET [' + label + '] cmd=' + cmd + ' sub=' + subCmd + ' reason=' + assetBlockReason + ' params=' + safeStringify(params, 260));
         return resolveFakeAsync(cmd, params, handle, arguments, { res: 'err', message: 'locked_unowned_skin_asset', local_skin_unlocker: true });
+      }
+
+      var multiplaySkinLeak = matchBlockedMultiplaySkinPayload(cmd, params);
+      if (multiplaySkinLeak) {
+        state.blockedMultiplayCount++;
+        log('BLOCKED-MULTIPLAY-SKIN [' + label + '] cmd=' + cmd + ' sub=' + subCmd + ' reason=' + multiplaySkinLeak + ' params=' + safeStringify(params, 800));
+        return resolveFakeAsync(cmd, params, handle, arguments, { res: 'err', message: 'locked_unowned_skin_multiplay', local_skin_unlocker: true });
       }
 
       if (isActiveAllowed() && matchBlockedSkinCommand(cmd, params)) {
@@ -3111,6 +3188,7 @@
         blockedVisitCount: Object.keys(state.blockedVisitIds).length,
         blockedExcursionCount: state.blockedExcursionCount,
         blockedAssetCount: state.blockedAssetCount,
+        blockedMultiplayCount: state.blockedMultiplayCount,
         filteredVisitRowCount: state.filteredVisitRowCount,
         filteredAssetRowCount: state.filteredAssetRowCount,
         seenAssetTables: Object.keys(state.seenAssetTables),
@@ -3143,4 +3221,4 @@
 
   log('READY version=' + state.version + ' probe_mode=' + opts.probe_mode + ' active_unlock=' + opts.active_unlock + ' log_all=' + opts.log_all_netquery);
 })();
-/* ==== SKINUNLOCKER-END 0.8.5-beta ==== */
+/* ==== SKINUNLOCKER-END 0.8.6-beta ==== */
