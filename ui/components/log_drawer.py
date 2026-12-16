@@ -24,13 +24,18 @@ from ui.components.theme import (
 class LogDrawer:
     """Encapsulates the scrollable log view, clear/export actions, and latest-line callback.
 
-    Smart tail-follow: new lines only pull the viewport down while the user is at
-    (or very near) the bottom. Scrolling up pauses following and reveals a
-    "jump to latest" chip; scrolling back to the bottom resumes it automatically.
+    The log body is a fully laid-out scrollable Column (not a lazily built
+    ListView), so the scrollbar and max scroll extent always reflect every line
+    instead of growing while scrolling.
+
+    Tail-follow is delegated to Flet's own ScrollableControl.auto_scroll, which
+    pauses when the user scrolls up and resumes near the bottom. This class only
+    shows a "jump to latest" chip while the user is away from the bottom and
+    scrolls to the end explicitly when it is clicked.
     """
 
-    # Pixels from the bottom still treated as "at the bottom" (rounding, padding).
-    _BOTTOM_TOLERANCE = 24.0
+    # Keep in sync with Flet's internal 40px auto-scroll re-pin threshold.
+    _BOTTOM_TOLERANCE = 40.0
 
     def __init__(
         self,
@@ -44,15 +49,20 @@ class LogDrawer:
         self._log_msg = log_msg
         self._on_latest_line = on_latest_line
         self._log_entries: list[tuple] = []
-        self._follow_tail = bool(config.get_bool("ui", "log_autoscroll", default=True))
+        self._auto_follow = bool(config.get_bool("ui", "log_autoscroll", default=True))
+        self._at_bottom = True
 
-        self.log_view = ft.ListView(
-            expand=True,
+        # Column + scroll lays out every child, unlike ListView.builder which
+        # Flet uses by default (build_controls_on_demand=True) and whose
+        # estimated extent makes the scrollbar grow while scrolling.
+        self.log_view = ft.Column(
+            controls=[],
             spacing=2,
-            padding=ft.Padding.all(12),
-            auto_scroll=self._follow_tail,
+            expand=True,
+            scroll=ft.ScrollMode.AUTO,
+            auto_scroll=self._auto_follow,
+            auto_scroll_animation=0,
             on_scroll=self._on_log_scroll,
-            clip_behavior=ft.ClipBehavior.HARD_EDGE,
         )
 
         self._jump_latest_btn = ft.TextButton(
@@ -145,6 +155,7 @@ class LogDrawer:
                                     right=0,
                                     top=0,
                                     bottom=0,
+                                    padding=ft.Padding.all(12),
                                     content=ft.SelectionArea(
                                         content=self.log_view, expand=True
                                     ),
@@ -168,8 +179,7 @@ class LogDrawer:
     def clear_view(self, e=None) -> None:
         self._log_entries.clear()
         self.log_view.controls.clear()
-        self._follow_tail = bool(config.get_bool("ui", "log_autoscroll", default=True))
-        self.log_view.auto_scroll = self._follow_tail
+        self._at_bottom = True
         self._set_jump_btn_visible(False)
         if self.log_view.page:
             self.log_view.update()
@@ -181,16 +191,9 @@ class LogDrawer:
         if self._jump_latest_btn.page:
             self._jump_latest_btn.update()
 
-    def _set_follow_tail(self, follow: bool, update: bool = True) -> None:
-        self._follow_tail = follow
-        self.log_view.auto_scroll = follow
-        self._set_jump_btn_visible(not follow)
-        if update and self.log_view.page:
-            self.log_view.update()
-
     @classmethod
     def _is_at_bottom(cls, e) -> bool | None:
-        """Best-effort at-bottom test from Flet's OnScrollEvent fields."""
+        """At-bottom test from Flet's OnScrollEvent fields (extents are exact here)."""
         try:
             pixels = float(getattr(e, "pixels", 0.0) or 0.0)
             max_extent = float(getattr(e, "max_scroll_extent", 0.0) or 0.0)
@@ -204,13 +207,28 @@ class LogDrawer:
 
     def _on_log_scroll(self, e) -> None:
         at_bottom = self._is_at_bottom(e)
-        if at_bottom is None or at_bottom == self._follow_tail:
+        if at_bottom is None:
             return
-        # User scrolled away from the tail -> stop pulling; scrolled back -> resume.
-        self._set_follow_tail(at_bottom)
+        self._at_bottom = at_bottom
+        # Do not touch auto_scroll here: Flet pauses/resumes its own pinning
+        # based on real scroll position. Only the chip follows our state.
+        self._set_jump_btn_visible(not at_bottom)
 
     def _jump_to_latest(self, e=None) -> None:
-        self._set_follow_tail(True)
+        self._at_bottom = True
+        self._set_jump_btn_visible(False)
+        page = self.log_view.page
+        if page is None:
+            return
+        page.run_task(self._scroll_to_latest)
+
+    async def _scroll_to_latest(self) -> None:
+        # Explicit scroll_to works even while auto_scroll is enabled and even
+        # when Flet's internal "pinned to end" state was cleared by scrolling up.
+        try:
+            await self.log_view.scroll_to(offset=-1, duration=0)
+        except Exception:
+            pass
 
     def _render_entry(self, entry: tuple, lang_code: str | None = None) -> list[str]:
         lc = lang_code or lang()
@@ -262,8 +280,8 @@ class LogDrawer:
             ]
         if self.log_view.page:
             self.log_view.update()
-        if not self._follow_tail:
-            # User is reading history: keep their position and offer the jump chip.
+        if not self._auto_follow or not self._at_bottom:
+            # Following is off or the user is reading history: offer the chip.
             self._set_jump_btn_visible(True)
         if last_line and self._on_latest_line is not None:
             self._on_latest_line(last_line)
