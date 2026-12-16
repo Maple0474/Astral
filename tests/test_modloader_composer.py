@@ -190,6 +190,8 @@ class TestModloaderComposer(unittest.TestCase):
             self.assertIn("equip_info", composed)
             self.assertIn("matchBlockedAssetCommand", composed)
             self.assertIn("set_profile_portrait", composed)
+            self.assertIn("savedata_bookmark_style", composed)
+            self.assertIn("style_bookmark_save", composed)
             self.assertNotIn("__SKIN_TABLE__", composed)
             self.assertNotIn("/* __INJECT_T2S_DICT__ */", composed)
             self.assertNotIn("@V@", composed)

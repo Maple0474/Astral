@@ -1,4 +1,4 @@
-/* ==== SKINUNLOCKER-BEGIN 0.8.2-beta ==== */
+/* ==== SKINUNLOCKER-BEGIN 0.8.3-beta ==== */
 /* Strategy-2 SkinUnlocker:
  *   1. Active mode (!probe_mode && active_unlock, default ON):
  *      - Fail-closed gate: requires Network.prototype.query + NetQueryHandle.prototype.oncomplete hooked.
@@ -18,7 +18,7 @@
   G.__CZN_SKINUNLOCKER_INSTALLED__ = true;
 
   var MOD_ID = 'skinunlocker';
-  var VERSION = '0.8.2-beta';
+  var VERSION = '0.8.3-beta';
   var CONFIG_FILE = 'skin_unlocker_config.json';
   var CATALOG_FILE = 'skin_unlocker_catalog.json';
   var SYMBOLS_FILE = 'skin_unlocker_symbols.json';
@@ -30,7 +30,7 @@
   var TARGETED_GLOBAL_RE = /(skin|costume|condition|account|userdata|inventory|combatant|card_skin|cardskin)/i;
   var KEY_CLASS_RE = /^(Account|UserData|UserInfo|Condition|Skin|ItemManager|Inventory)/i;
   var SKIN_PACKET_RE = /^Packet_To[SC]_.*(Skin|Char|Card|Item|Lobby|Account|User)/i;
-  var NET_WATCH_RE = /(skin|costume|char|combatant|card|equip|lobby|account|login|sync|item|inven|shop|load|user|town|visit)/i;
+  var NET_WATCH_RE = /(skin|costume|char|combatant|card|equip|lobby|account|login|sync|item|inven|shop|load|user|town|visit|business_card|profile|sticker|style|savedata|bookmark|deco)/i;
   var SKIN_EQUIP_CMD_RE = /(?:skin|costume).*(?:equip|set|change|wear|apply|select|update|save|unequip|clear)|(?:equip|set|change|wear|apply|select|update|save|unequip|clear).*(?:skin|costume)/i;
   var READONLY_SUBCMD_RE = /^(get_list|get_item_list|lobby_update|history|gacha_run|get_state|get_visit_list|load_sort_setting|sync_mission|user|touch_to_start|client_resdb_override|load_town_hide_ids)$/i;
   var SKIN_PARAM_KEY_RE = /^(skin_id|combatant_skin_id|char_skin_id|card_skin_id|skin_model_id|model_id|costume_id)$/i;
@@ -40,9 +40,10 @@
   var OWNERSHIP_METHOD_RE = /^(has|is|check|getOwned|canEquip|isUnlocked).*Skin/i;
   var FN_PROTO_SKIP = { call: 1, apply: 1, bind: 1, toString: 1, constructor: 1 };
   var LOCKED_COND_SENTINEL = '__su_locked_unowned_skin__';
-  var ASSET_TABLE_RE = /(portrait|profile|business_card|honor|outline|title|medal|lobby|emblem|avatar|frame|banner|visit|messenger|sticker|emoji|illust|cutin|background|bg)/i;
-  var EMBED_SKIN_TABLE_RE = /(portrait|profile|business_card|honor|outline|title|medal|avatar|frame|lobby)/i;
+  var ASSET_TABLE_RE = /(portrait|profile|business_card|honor|outline|title|medal|lobby|emblem|avatar|frame|banner|visit|messenger|sticker|emoji|illust|cutin|background|bg|deco|style|savedata|bookmark|stamp|badge)/i;
+  var EMBED_SKIN_TABLE_RE = /(portrait|profile|business_card|honor|outline|title|medal|avatar|frame|lobby|sticker|deco|style|savedata|bookmark|stamp|badge)/i;
   var PROFILE_WRITE_SUBCMD_RE = /^(set_profile_portrait|set_profile_outline|set_profile_title|update_profile_style|update_medal)$/i;
+  var ITEM_STYLE_WRITE_SUBCMD_RE = /^(savedata_bookmark_style|style_bookmark_save|savedata_style_save|save_savedata_style|update_savedata_style|set_sticker|save_sticker|update_sticker)$/i;
   var CORE_SKIN_TABLES = {
     combatant_skin_model: 1,
     shop_skin: 1,
@@ -1388,6 +1389,9 @@
       'business_card_portrait', 'business_card_outline', 'business_card_title', 'business_card_style', 'business_card_medal',
       'account_profile_portrait', 'account_profile_outline', 'account_profile_title', 'account_profile_honor',
       'user_portrait', 'user_profile', 'portrait',
+      'sticker', 'profile_sticker', 'business_card_sticker', 'savedata_sticker', 'savedata_style',
+      'savedata_bookmark', 'savedata_deco', 'profile_style', 'profile_bg', 'profile_background',
+      'deco_sticker', 'deco_item', 'stamp', 'emoji',
       'achievement', 'mission', 'quest', 'archive_story', 'archive_char'
     ];
     for (var fi = 0; fi < fallbackNames.length; fi++) addName(fallbackNames[fi]);
@@ -1835,7 +1839,9 @@
     var p = params && typeof params === 'object' ? params : {};
     var sub = p.cmd !== undefined ? String(p.cmd) : '';
     var isTarget = (c === 'business_card' && PROFILE_WRITE_SUBCMD_RE.test(sub)) ||
-      (c === 'lobby' && sub === 'apply_lobby_setting');
+      (c === 'lobby' && sub === 'apply_lobby_setting') ||
+      ((c === 'item' || c === 'savedata' || c === 'business_card') && ITEM_STYLE_WRITE_SUBCMD_RE.test(sub)) ||
+      (/(sticker|style|deco)/i.test(sub) && !READONLY_SUBCMD_RE.test(sub) && (c === 'item' || c === 'savedata' || c === 'business_card' || c === 'profile'));
     if (!isTarget) return '';
     return findUnownedSkinReasonInValue(p, 0);
   }
@@ -1928,7 +1934,9 @@
     var p = params && typeof params === 'object' ? params : {};
     var sub = p.cmd !== undefined ? String(p.cmd) : '';
     var isTarget = (c === 'business_card' && PROFILE_WRITE_SUBCMD_RE.test(sub)) ||
-      (c === 'lobby' && sub === 'apply_lobby_setting');
+      (c === 'lobby' && sub === 'apply_lobby_setting') ||
+      ((c === 'item' || c === 'savedata' || c === 'business_card') && ITEM_STYLE_WRITE_SUBCMD_RE.test(sub)) ||
+      (/(sticker|style|deco)/i.test(sub) && !READONLY_SUBCMD_RE.test(sub) && (c === 'item' || c === 'savedata' || c === 'business_card' || c === 'profile'));
     if (!isTarget) return '';
     return findUnownedSkinReasonInValue(p, 0);
   }
@@ -3033,4 +3041,4 @@
 
   log('READY version=' + state.version + ' probe_mode=' + opts.probe_mode + ' active_unlock=' + opts.active_unlock + ' log_all=' + opts.log_all_netquery);
 })();
-/* ==== SKINUNLOCKER-END 0.8.2-beta ==== */
+/* ==== SKINUNLOCKER-END 0.8.3-beta ==== */
