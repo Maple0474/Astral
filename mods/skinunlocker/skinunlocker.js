@@ -1,4 +1,4 @@
-/* ==== SKINUNLOCKER-BEGIN 0.9.2-beta ==== */
+/* ==== SKINUNLOCKER-BEGIN 0.9.3-beta ==== */
 /* Strategy-2 SkinUnlocker:
  *   1. Active mode (!probe_mode && active_unlock, default ON):
  *      - Fail-closed gate: requires Network.prototype.query + NetQueryHandle.prototype.oncomplete hooked.
@@ -20,7 +20,7 @@
   G.__CZN_SKINUNLOCKER_INSTALLED__ = true;
 
   var MOD_ID = 'skinunlocker';
-  var VERSION = '0.9.2-beta';
+  var VERSION = '0.9.3-beta';
   var CONFIG_FILE = 'skin_unlocker_config.json';
   var CATALOG_FILE = 'skin_unlocker_catalog.json';
   var SYMBOLS_FILE = 'skin_unlocker_symbols.json';
@@ -554,9 +554,9 @@
     if (Object.prototype.hasOwnProperty.call(localCfg.cardSkins, cid) && localCfg.cardSkins[cid]) {
       return String(localCfg.cardSkins[cid]);
     }
-    var sparkBase = cid.replace(/_rsp\d+$/i, '');
-    if (sparkBase !== cid && Object.prototype.hasOwnProperty.call(localCfg.cardSkins, sparkBase) && localCfg.cardSkins[sparkBase]) {
-      return String(localCfg.cardSkins[sparkBase]);
+    var derivedBase = cid.replace(/(?:_rsp\d+|_mut\d+)+$/i, '');
+    if (derivedBase !== cid && Object.prototype.hasOwnProperty.call(localCfg.cardSkins, derivedBase) && localCfg.cardSkins[derivedBase]) {
+      return String(localCfg.cardSkins[derivedBase]);
     }
     return '';
   }
@@ -3428,4 +3428,4 @@
 
   log('READY version=' + state.version + ' probe_mode=' + opts.probe_mode + ' active_unlock=' + opts.active_unlock + ' log_all=' + opts.log_all_netquery);
 })();
-/* ==== SKINUNLOCKER-END 0.9.2-beta ==== */
+/* ==== SKINUNLOCKER-END 0.9.3-beta ==== */
