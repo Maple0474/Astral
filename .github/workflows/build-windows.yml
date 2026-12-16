@@ -3,7 +3,10 @@
 #
 # - Every push / pull request / manual run uploads the zipped package as a
 #   workflow artifact (Actions tab → run → "Artifacts").
-# - Pushing a tag like v0.2.0 also attaches the zip to a GitHub Release.
+# - Pushing a tag like v0.2.0 also attaches the zip to a DRAFT GitHub Release.
+#   The draft body is a commit-list skeleton; rewrite it (e.g. with AI) in the
+#   GitHub UI, then click "Publish release". Re-running the workflow overwrites
+#   the draft body with the skeleton again.
 name: Build Windows package
 
 on:
@@ -113,10 +116,92 @@ jobs:
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # need full history + tags to diff against the previous tag
+
       - uses: actions/download-artifact@v4
         with:
           name: ${{ env.APP_NAME }}-windows-x64
+
+      - name: Generate release notes from commit messages
+        # GitHub's built-in generate_release_notes only lists merged PRs and
+        # silently drops direct commits (e.g. v0.3.1). Build the notes from
+        # Conventional Commit subjects instead. Types not listed in `order`
+        # (chore, ci, build, test, style) are hidden from the notes.
+        shell: bash
+        run: |
+          set -euo pipefail
+          tag="${GITHUB_REF_NAME}"
+          if prev=$(git describe --tags --abbrev=0 "${tag}^" 2>/dev/null); then
+            range="${prev}..${tag}"
+            compare="https://github.com/${GITHUB_REPOSITORY}/compare/${prev}...${tag}"
+          else
+            range="${tag}" # first release: everything reachable from the tag
+            compare=""
+          fi
+
+          declare -A titles=(
+            [feat]="✨ New Features"
+            [fix]="🐛 Bug Fixes"
+            [mod]="🧩 Mods"
+            [perf]="⚡ Performance"
+            [docs]="📝 Documentation"
+            [refactor]="♻️ Refactoring"
+          )
+          order=(feat fix mod perf docs refactor)
+          other_title="🔧 Other Changes"
+          declare -A buckets
+          breaking=""
+          other=""
+
+          # last record has no trailing \x1e (EOF), so also loop when read set the vars
+          while IFS=$'\t' read -r -d $'\x1e' sha subject body || [ -n "${sha:-}" ]; do
+            [ -z "${sha:-}" ] && continue
+            type=""; scope=""; bang=""; desc="$subject"
+            re='^([a-zA-Z]+)(\(([^)]+)\))?(!)?:[[:space:]]*(.+)$'
+            if [[ "$subject" =~ $re ]]; then
+              type="${BASH_REMATCH[1],,}"
+              scope="${BASH_REMATCH[3]}"
+              bang="${BASH_REMATCH[4]}"
+              desc="${BASH_REMATCH[5]}"
+            fi
+            # "BREAKING CHANGE:" in the footer also marks a breaking change
+            if [ -z "$bang" ] && printf '%s' "$body" | grep -qE '^BREAKING[ -]CHANGE:'; then
+              bang="!"
+            fi
+
+            line="- ${desc}"
+            [ -n "$scope" ] && line="- **${scope}**: ${desc}"
+            line="${line} ([${sha:0:7}](https://github.com/${GITHUB_REPOSITORY}/commit/${sha}))"
+
+            if [ -n "$bang" ]; then
+              breaking+="${line}"$'\n'
+            else
+              case "$type" in
+                feat|fix|mod|perf|docs|refactor) buckets[$type]+="${line}"$'\n' ;;
+                chore|ci|build|test|style) ;;
+                *) other+="${line}"$'\n' ;;
+              esac
+            fi
+          done < <(git log "$range" --no-merges --pretty=format:'%x1e%H%x09%s%x09%b')
+
+          {
+            if [ -n "$breaking" ]; then printf '## ⚠️ Breaking Changes\n\n%s\n' "$breaking"; fi
+            for t in "${order[@]}"; do
+              if [ -n "${buckets[$t]:-}" ]; then printf '## %s\n\n%s\n' "${titles[$t]}" "${buckets[$t]}"; fi
+            done
+            if [ -n "$other" ]; then printf '## %s\n\n%s\n' "$other_title" "$other"; fi
+            if [ -n "$compare" ]; then printf '**Full Changelog**: %s\n' "$compare"; fi
+          } > release-notes.md
+
+          echo "----- release-notes.md -----"
+          cat release-notes.md
+
       - uses: softprops/action-gh-release@v2
         with:
           files: "*.zip"
-          generate_release_notes: true
+          # 正文是 commit 列表底稿；先建草稿，在 Releases 页面用 AI 重写后再 Publish。
+          # 重新运行 workflow 会再次用底稿覆盖草稿正文。
+          body_path: release-notes.md
+          draft: true
