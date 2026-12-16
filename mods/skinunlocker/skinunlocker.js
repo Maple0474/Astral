@@ -1,4 +1,4 @@
-/* ==== SKINUNLOCKER-BEGIN 0.9.3-beta ==== */
+/* ==== SKINUNLOCKER-BEGIN 0.9.4-beta ==== */
 /* Strategy-2 SkinUnlocker:
  *   1. Active mode (!probe_mode && active_unlock, default ON):
  *      - Fail-closed gate: requires Network.prototype.query + NetQueryHandle.prototype.oncomplete hooked.
@@ -20,7 +20,7 @@
   G.__CZN_SKINUNLOCKER_INSTALLED__ = true;
 
   var MOD_ID = 'skinunlocker';
-  var VERSION = '0.9.3-beta';
+  var VERSION = '0.9.4-beta';
   var CONFIG_FILE = 'skin_unlocker_config.json';
   var CATALOG_FILE = 'skin_unlocker_catalog.json';
   var SYMBOLS_FILE = 'skin_unlocker_symbols.json';
@@ -548,16 +548,41 @@
     }
   }
 
-  function resolveLocalCardSkin(cardId) {
+  function lookupConfiguredCardSkin(cardId) {
     var cid = String(cardId || '').trim();
     if (!cid) return '';
     if (Object.prototype.hasOwnProperty.call(localCfg.cardSkins, cid) && localCfg.cardSkins[cid]) {
       return String(localCfg.cardSkins[cid]);
     }
-    var derivedBase = cid.replace(/(?:_rsp\d+|_mut\d+)+$/i, '');
-    if (derivedBase !== cid && Object.prototype.hasOwnProperty.call(localCfg.cardSkins, derivedBase) && localCfg.cardSkins[derivedBase]) {
-      return String(localCfg.cardSkins[derivedBase]);
+    return '';
+  }
+
+  function toggleLbkCardId(cardId) {
+    var cid = String(cardId || '').trim();
+    if (!cid) return '';
+    if (/_lbk$/i.test(cid)) return cid.replace(/_lbk$/i, '');
+    return cid + '_lbk';
+  }
+
+  function resolveLocalCardSkin(cardId) {
+    var cid = String(cardId || '').trim();
+    if (!cid) return '';
+    var exact = lookupConfiguredCardSkin(cid);
+    if (exact) return exact;
+    var hasMut = /_mut\d+(?:_rsp\d+)*$/i.test(cid);
+    var sparkBase = cid.replace(/(?:_rsp\d+)+$/i, '');
+    if (sparkBase !== cid) {
+      var sparkSkin = lookupConfiguredCardSkin(sparkBase);
+      if (sparkSkin) return sparkSkin;
+      if (!hasMut && !/_mut\d+$/i.test(sparkBase)) {
+        var sparkLbkSkin = lookupConfiguredCardSkin(toggleLbkCardId(sparkBase));
+        if (sparkLbkSkin) return sparkLbkSkin;
+      }
+      return '';
     }
+    if (hasMut) return '';
+    var lbkSkin = lookupConfiguredCardSkin(toggleLbkCardId(cid));
+    if (lbkSkin) return lbkSkin;
     return '';
   }
 
@@ -2969,6 +2994,30 @@
         CardSkinUtil.getEquippedSkinResForCard = wrappedEqRes;
         state.spoofedTargets.push('CardSkinUtil.getEquippedSkinResForCard');
       }
+
+      var cardSkinObservers = ['getForeignSkinResForCard', 'resolveSkinIllust', 'getHandStopTime', 'getFoilEffectPath', 'getEquippedCardSetKey', 'getEquippedCfxPathForCard', 'shouldHideCardDescForSkin', 'getRaritySuffix', 'getSkinByItemId', 'getSkinByCharIndex', 'getPackageSkins'];
+      for (var co = 0; co < cardSkinObservers.length; co++) {
+        (function (oname) {
+          if (typeof CardSkinUtil[oname] !== 'function' || CardSkinUtil[oname].__suObserved) return;
+          var origCardObs = CardSkinUtil[oname];
+          var wrappedCardObs = function () {
+            var res = origCardObs.apply(this, arguments);
+            if (isVerboseLog()) {
+              var argKey = extractIdValue(arguments[0]);
+              if (!argKey) argKey = safeStringify(arguments[0], 60);
+              var lk = 'api:' + oname + ':' + argKey;
+              if (!state.loggedCardSkinCalls[lk]) {
+                state.loggedCardSkinCalls[lk] = true;
+                log('CARD-API ' + oname + ' arg=' + argKey + ' res=' + safeStringify(res, 140));
+              }
+            }
+            return res;
+          };
+          wrappedCardObs.__suObserved = true;
+          CardSkinUtil[oname] = wrappedCardObs;
+          state.spoofedTargets.push('CardSkinUtil.' + oname);
+        })(cardSkinObservers[co]);
+      }
     }
 
     var CharModelCls = G.CharacterModel;
@@ -3428,4 +3477,4 @@
 
   log('READY version=' + state.version + ' probe_mode=' + opts.probe_mode + ' active_unlock=' + opts.active_unlock + ' log_all=' + opts.log_all_netquery);
 })();
-/* ==== SKINUNLOCKER-END 0.9.3-beta ==== */
+/* ==== SKINUNLOCKER-END 0.9.4-beta ==== */
