@@ -34,3 +34,4 @@ vendor/
 # Modloader 运行时备份与缓存
 backups/
 cache/
+/mods/piecesniper
