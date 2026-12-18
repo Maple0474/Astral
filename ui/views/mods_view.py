@@ -42,6 +42,9 @@ class ModsView:
         self._settings_expanded = config.get_bool(
             "ui", "mods_settings_expanded", default=False
         )
+        self._patch_detail_expanded = config.get_bool(
+            "ui", "mods_patch_detail_expanded", default=False
+        )
 
         self._patch_badge_dot = ft.Container(
             width=8, height=8, border_radius=4, bgcolor=C_DIM
@@ -96,38 +99,50 @@ class ModsView:
             on_click=self._open_mods_dir,
         )
 
-        patch_header = ft.Row(
-            [
-                ft.Column(
-                    [
-                        ft.Row(
-                            [
-                                reg_text(
-                                    "mods.patch_status_label",
-                                    size=13,
-                                    weight=ft.FontWeight.BOLD,
-                                    color=C_FG,
-                                ),
-                                self._patch_badge_dot,
-                                self._patch_status_text,
-                            ],
-                            spacing=8,
-                            vertical_alignment=ft.CrossAxisAlignment.CENTER,
-                        ),
-                        self._patch_hint_text,
-                    ],
-                    spacing=3,
-                    expand=True,
-                ),
-            ],
-            spacing=10,
-            vertical_alignment=ft.CrossAxisAlignment.CENTER,
+        self._patch_detail_chevron = ft.Icon(
+            ft.Icons.EXPAND_LESS
+            if self._patch_detail_expanded
+            else ft.Icons.EXPAND_MORE,
+            size=20,
+            color=C_DIM,
+        )
+        self._patch_header = ft.Container(
+            content=ft.Row(
+                [
+                    ft.Column(
+                        [
+                            ft.Row(
+                                [
+                                    reg_text(
+                                        "mods.patch_status_label",
+                                        size=13,
+                                        weight=ft.FontWeight.BOLD,
+                                        color=C_FG,
+                                    ),
+                                    self._patch_badge_dot,
+                                    self._patch_status_text,
+                                ],
+                                spacing=8,
+                                vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                            ),
+                            self._patch_hint_text,
+                        ],
+                        spacing=3,
+                        expand=True,
+                    ),
+                    self._patch_detail_chevron,
+                ],
+                spacing=8,
+                vertical_alignment=ft.CrossAxisAlignment.CENTER,
+            ),
+            on_click=self._on_toggle_patch_detail,
         )
 
-        exe_detail_box = ft.Container(
+        self._exe_detail_box = ft.Container(
             padding=ft.Padding.symmetric(horizontal=10, vertical=8),
             bgcolor=C_PANEL_2,
             border_radius=8,
+            visible=self._patch_detail_expanded,
             content=ft.Column(
                 [
                     self._detail_file_text,
@@ -140,14 +155,15 @@ class ModsView:
             ),
         )
 
-        patch_bar = ft.Container(
-            padding=ft.Padding.symmetric(horizontal=16, vertical=12),
+        self._patch_bar = ft.Container(
+            padding=ft.Padding.symmetric(horizontal=16, vertical=10),
             bgcolor=C_PANEL,
             border_radius=10,
             border=ft.Border.all(1, C_BORDER),
             content=ft.Column(
-                [patch_header, exe_detail_box],
-                spacing=10,
+                [self._patch_header, self._exe_detail_box],
+                spacing=8,
+                horizontal_alignment=ft.CrossAxisAlignment.STRETCH,
             ),
         )
 
@@ -292,7 +308,7 @@ class ModsView:
 
         self._mods_list = ft.Column(
             [self._empty_state],
-            spacing=10,
+            spacing=8,
             expand=True,
             scroll=ft.ScrollMode.AUTO,
         )
@@ -332,12 +348,12 @@ class ModsView:
                         weight=ft.FontWeight.BOLD,
                         color=C_FG,
                     ),
-                    patch_bar,
+                    self._patch_bar,
                     self._settings_card,
                     mods_header,
                     self._mods_list,
                 ],
-                spacing=12,
+                spacing=10,
                 expand=True,
             ),
         )
@@ -371,6 +387,23 @@ class ModsView:
             mode=mode,
             script=modloader.get_loader_script_name(),
         )
+
+    def _on_toggle_patch_detail(self, e=None) -> None:
+        self._patch_detail_expanded = not self._patch_detail_expanded
+        try:
+            config.save_ui_setting(
+                "mods_patch_detail_expanded", self._patch_detail_expanded
+            )
+        except Exception as exc:
+            self._log_msg("gui.log.config_write_err", err=exc)
+        self._exe_detail_box.visible = self._patch_detail_expanded
+        self._patch_detail_chevron.icon = (
+            ft.Icons.EXPAND_LESS
+            if self._patch_detail_expanded
+            else ft.Icons.EXPAND_MORE
+        )
+        if self._patch_bar.page:
+            self._patch_bar.update()
 
     def _on_toggle_global_settings(self, e=None) -> None:
         self._settings_expanded = not self._settings_expanded

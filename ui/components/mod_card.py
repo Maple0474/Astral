@@ -73,11 +73,11 @@ class ModCard:
             )
 
         self.control = ft.Container(
-            padding=ft.Padding.all(14),
+            padding=ft.Padding.symmetric(horizontal=14, vertical=11),
             bgcolor=C_PANEL,
             border_radius=10,
             border=ft.Border.all(1, C_BORDER),
-            content=ft.Column(body, spacing=8),
+            content=ft.Column(body, spacing=7),
         )
 
     def _handle_toggle(self, e) -> None:
