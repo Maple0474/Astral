@@ -119,6 +119,14 @@ class TestModloaderComposer(unittest.TestCase):
             out = write_speedmod_js(bin_dir, js_empty, check_syntax=True)
             self.assertTrue(out.is_file())
             self.assertEqual(out.read_text(encoding="utf-8"), js_empty)
+            legacy_out = write_loader_js(
+                bin_dir, "var legacy = 1;\n", check_syntax=True, script_name="speedmod.js"
+            )
+            self.assertEqual(legacy_out.name, "speedmod.js")
+            self.assertEqual(legacy_out.read_text(encoding="utf-8"), "var legacy = 1;\n")
+            self.assertTrue((bin_dir / "modloader.js").is_file())
+            with self.assertRaises(ValueError):
+                write_loader_js(bin_dir, "var x = 1;\n", script_name="../evil.js")
 
     def test_real_public_mods_compose_and_syntax_check(self):
         repo_mods = Path(__file__).resolve().parent.parent / "mods"

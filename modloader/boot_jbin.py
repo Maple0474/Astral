@@ -5,6 +5,8 @@ from __future__ import annotations
 import struct
 
 LOADER_SCRIPT_NAME = "modloader.js"
+LEGACY_SCRIPT_NAME = "speedmod.js"
+SCRIPT_NAMES = (LOADER_SCRIPT_NAME, LEGACY_SCRIPT_NAME)
 
 R2 = 0xF7  # -9
 R3 = 0xF6  # -10
@@ -59,14 +61,19 @@ def serialize_seq_one_byte_string(s: str) -> bytes:
     return bytes(out)
 
 
-def build_loader_bytecode(cp_base: int) -> tuple[bytes, list[str]]:
+def build_loader_bytecode(
+    cp_base: int,
+    script_name: str = LOADER_SCRIPT_NAME,
+) -> tuple[bytes, list[str]]:
+    if script_name not in SCRIPT_NAMES:
+        raise ValueError(f"Unsupported boot hook script name: {script_name!r}")
     extra_strings = [
         "FileUtils",
         "getInstance",
         "getWritablePath",
         "concat",
-        f"/../../{LOADER_SCRIPT_NAME}",
-        f"/{LOADER_SCRIPT_NAME}",
+        f"/../../{script_name}",
+        f"/{script_name}",
         "getStringFromFile",
         "Function",
     ]
@@ -195,8 +202,13 @@ def build_loader_bytecode(cp_base: int) -> tuple[bytes, list[str]]:
     return bytes(bc), extra_strings
 
 
-def build_patched_boot_blob_bytes(raw: bytes) -> bytes:
+def build_patched_boot_blob_bytes(
+    raw: bytes,
+    script_name: str = LOADER_SCRIPT_NAME,
+) -> bytes:
     """Patch raw `boot.js` V8 code-cache bytes in memory."""
+    if script_name not in SCRIPT_NAMES:
+        raise ValueError(f"Unsupported boot hook script name: {script_name!r}")
     if len(raw) < 32 + 2282:
         raise ValueError(f"boot.js blob too short: {len(raw)} bytes")
     header = bytearray(raw[:32])
@@ -208,7 +220,9 @@ def build_patched_boot_blob_bytes(raw: bytes) -> bytes:
     assert payload[2211:2213] == bytes.fromhex("c8ae"), f"Expected Star1+Return at 2211, got {payload[2211:2213].hex()}"
 
     orig_bc_before_ret = payload[2047:2211]
-    injected_bc, extra_strings = build_loader_bytecode(cp_base=23)
+    injected_bc, extra_strings = build_loader_bytecode(
+        cp_base=23, script_name=script_name
+    )
 
     new_bc = orig_bc_before_ret + bytes([STAR1]) + injected_bc + bytes([0x0E, STAR1, 0xAE])
     new_bc_len = len(new_bc)

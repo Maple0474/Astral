@@ -52,10 +52,30 @@ def _backup_paths(exe_name: str = "ssr-stove-shield.exe") -> tuple[Path, Path]:
     return bdir / f"{exe_name}.orig", bdir / f"{exe_name}.orig.json"
 
 
-def _variant_key(use_ucldr: bool, need_js_hook: bool, safecut_tier: int) -> str:
+def _resolve_script_name(loader_script_name: str | None) -> str:
+    if loader_script_name in toolkit_patch.SCRIPT_NAMES:
+        return loader_script_name
+    return toolkit_patch.LOADER_SCRIPT_NAME
+
+
+def _variant_key(
+    use_ucldr: bool,
+    need_js_hook: bool,
+    safecut_tier: int,
+    loader_script_name: str = toolkit_patch.LOADER_SCRIPT_NAME,
+) -> str:
+    suffix = (
+        ""
+        if loader_script_name == toolkit_patch.LOADER_SCRIPT_NAME
+        else "_legacy"
+    )
     if use_ucldr:
-        return "modloader" if need_js_hook else "vanilla"
-    return f"modloader_safecut_v{safecut_tier}" if need_js_hook else f"safecut_v{safecut_tier}"
+        return (f"modloader{suffix}") if need_js_hook else "vanilla"
+    return (
+        f"modloader{suffix}_safecut_v{safecut_tier}"
+        if need_js_hook
+        else f"safecut_v{safecut_tier}"
+    )
 
 
 def _variant_cache_path(orig_sha256: str, variant: str) -> Path:
@@ -166,13 +186,29 @@ def _section_diff_summary(
     return rsrc_mod, text_mod, diff_bytes
 
 
-def detect_status(install_root: str, game_exe_path: str | None = None) -> dict:
-    """Inspect current game executable patch status without modifying any files."""
+def detect_status(
+    install_root: str,
+    game_exe_path: str | None = None,
+    loader_script_name: str = toolkit_patch.LOADER_SCRIPT_NAME,
+) -> dict:
+    """Inspect current game executable patch status without modifying any files.
+
+    ``loader_script_name`` is the configured hook script name. A speedmod.js hook
+    is reported as legacy only while modloader.js is selected; when speedmod.js
+    is selected it counts as the active ModLoader hook.
+    """
     exe_name = Path(game_exe_path).name if game_exe_path else "ssr-stove-shield.exe"
+    selected_script = _resolve_script_name(loader_script_name)
+    other_script = (
+        toolkit_patch.LEGACY_SCRIPT_NAME
+        if selected_script == toolkit_patch.LOADER_SCRIPT_NAME
+        else toolkit_patch.LOADER_SCRIPT_NAME
+    )
     empty = {
         "status": "missing",
         "exe_exists": False,
         "exe_name": exe_name,
+        "loader_script_name": selected_script,
         "exe_size": 0,
         "exe_sha256": "",
         "js_hook": "none",
@@ -198,9 +234,9 @@ def detect_status(install_root: str, game_exe_path: str | None = None) -> dict:
     bin_orig = exe_path.parent / f"{exe_path.name}.orig"
     orig_src = orig_file if orig_file.is_file() else (bin_orig if bin_orig.is_file() else None)
     orig_sig = _stat_sig(orig_src)
-    loader_script = exe_path.parent / "modloader.js"
-    loader_sig = _stat_sig(loader_script)
-    cache_key = (exe_sig, orig_sig, loader_sig)
+    loader_sig = _stat_sig(exe_path.parent / selected_script)
+    other_sig = _stat_sig(exe_path.parent / other_script)
+    cache_key = (exe_sig, orig_sig, selected_script, loader_sig, other_sig)
     cached = _STATUS_CACHE.get(cache_key)
     if cached is not None:
         return dict(cached)
@@ -219,8 +255,13 @@ def detect_status(install_root: str, game_exe_path: str | None = None) -> dict:
         rsrc_mod, text_mod, diff_bytes = False, False, 0
     else:
         js_hook = toolkit_patch.detect_js_hook(cur_bytes)
-        has_tk = js_hook == "modloader.js"
-        has_legacy = js_hook == "speedmod.js"
+        # Any speedmod.js hook is only "legacy" while modloader.js is the selected
+        # name; when speedmod.js is selected it is the active ModLoader hook.
+        has_legacy = (
+            js_hook == toolkit_patch.LEGACY_SCRIPT_NAME
+            and selected_script == toolkit_patch.LOADER_SCRIPT_NAME
+        )
+        has_tk = js_hook in toolkit_patch.SCRIPT_NAMES and not has_legacy
         has_sc = safecut_patch.is_safecut_applied(cur_bytes, orig_bytes)
         if has_tk and has_sc:
             status = "modloader+safecut"
@@ -250,6 +291,7 @@ def detect_status(install_root: str, game_exe_path: str | None = None) -> dict:
         "exe_name": exe_path.name,
         "exe_size": len(cur_bytes),
         "exe_sha256": cur_sha,
+        "loader_script_name": selected_script,
         "js_hook": js_hook,
         "has_toolkit": has_tk,
         "has_legacy_hook": has_legacy,
@@ -273,15 +315,22 @@ def ensure_exe_state(
     need_js_hook: bool,
     safecut_tier: int = 4,
     log: Callable[[str], None] | None = None,
+    loader_script_name: str = toolkit_patch.LOADER_SCRIPT_NAME,
 ) -> str:
-    """Ensure ``game_exe_path`` matches the required (use_ucldr, need_js_hook) state."""
+    """Ensure ``game_exe_path`` matches the required patch state.
+
+    The boot hook targets ``loader_script_name`` (``modloader.js`` or the legacy
+    ``speedmod.js``); legacy hooks are cached separately from modern ones.
+    """
+    if loader_script_name not in toolkit_patch.SCRIPT_NAMES:
+        raise PEPipelineError(f"Unsupported loader script name: {loader_script_name!r}")
     exe_path = Path(game_exe_path)
     if not exe_path.is_file():
         raise PEPipelineError(f"Game executable not found: {exe_path}")
 
     orig_bytes, orig_sha = _sync_vanilla_backup(exe_path, log=log)
     tier = max(1, min(4, int(safecut_tier)))
-    variant = _variant_key(use_ucldr, need_js_hook, tier)
+    variant = _variant_key(use_ucldr, need_js_hook, tier, loader_script_name)
 
     if variant == "vanilla":
         target_bytes = orig_bytes
@@ -294,9 +343,11 @@ def ensure_exe_state(
         else:
             work = orig_bytes
             if need_js_hook:
-                work = toolkit_patch.patch_exe_bytes(work)
+                work = toolkit_patch.patch_exe_bytes(
+                    work, script_name=loader_script_name
+                )
                 if log:
-                    log("[modloader] applied RES(242,241) modloader.js hook")
+                    log(f"[modloader] applied RES(242,241) {loader_script_name} hook")
             if not use_ucldr:
                 work, sc_meta = safecut_patch.patch_exe_bytes(work, tier=tier)
                 if log:

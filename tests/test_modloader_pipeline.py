@@ -76,8 +76,10 @@ class TestModloaderPipeline(unittest.TestCase):
             cache = root / "cache"
             calls: list[str] = []
 
-            def fake_tk(b: bytes) -> bytes:
-                calls.append("toolkit")
+            def fake_tk(b: bytes, script_name: str = "modloader.js") -> bytes:
+                calls.append(
+                    "toolkit" if script_name == "modloader.js" else f"toolkit:{script_name}"
+                )
                 return b[:10] + b"TK" + b[12:]
 
             def fake_sc(b: bytes, tier: int = 4) -> tuple[bytes, dict]:
@@ -129,6 +131,27 @@ class TestModloaderPipeline(unittest.TestCase):
                 self.assertEqual(v5, "vanilla")
                 self.assertEqual(exe_path.read_bytes(), vanilla_bytes)
 
+                # 5b) Legacy script name gets its own cached variant and hook target
+                calls.clear()
+                v_legacy = pe_pipeline.ensure_exe_state(
+                    str(game_root),
+                    str(exe_path),
+                    use_ucldr=True,
+                    need_js_hook=True,
+                    safecut_tier=4,
+                    loader_script_name="speedmod.js",
+                )
+                self.assertEqual(v_legacy, "modloader_legacy")
+                self.assertEqual(calls, ["toolkit:speedmod.js"])
+                self.assertEqual(exe_path.read_bytes(), fake_tk(vanilla_bytes))
+                self.assertNotEqual(v_legacy, v2)
+
+                # 5c) Switching back reuses the original modern variant cache
+                calls.clear()
+                v6 = pe_pipeline.ensure_exe_state(str(game_root), str(exe_path), use_ucldr=True, need_js_hook=True, safecut_tier=4)
+                self.assertEqual(v6, "modloader")
+                self.assertEqual(calls, [])
+
                 # 6) Restore vanilla also removes modloader.js and legacy speedmod.js
                 (bin_dir / "modloader.js").write_text("// mod", encoding="utf-8")
                 (bin_dir / "speedmod.js").write_text("// legacy", encoding="utf-8")
@@ -167,8 +190,25 @@ class TestModloaderPipeline(unittest.TestCase):
                     ok = modloader.pre_launch(str(game_root), str(exe_path), log=logs.append, use_ucldr=False)
                     self.assertTrue(ok)
                     m_pe.assert_called_once()
+                    self.assertEqual(
+                        m_pe.call_args.kwargs.get("loader_script_name"), "modloader.js"
+                    )
                     self.assertTrue((bin_dir / "modloader.js").is_file())
                     self.assertIn("var x = 42;", (bin_dir / "modloader.js").read_text(encoding="utf-8"))
+
+                    # Legacy name option: hook target and generated file both use speedmod.js
+                    modloader.set_use_legacy_script_name(True)
+                    m_pe.reset_mock()
+                    ok = modloader.pre_launch(str(game_root), str(exe_path), log=logs.append, use_ucldr=True)
+                    self.assertTrue(ok)
+                    self.assertEqual(
+                        m_pe.call_args.kwargs.get("loader_script_name"), "speedmod.js"
+                    )
+                    self.assertTrue((bin_dir / "speedmod.js").is_file())
+                    self.assertIn(
+                        "var x = 42;", (bin_dir / "speedmod.js").read_text(encoding="utf-8")
+                    )
+                    self.assertEqual(modloader.get_loader_script_name(), "speedmod.js")
             finally:
                 config._DEFAULT_STORE = orig_store
 
@@ -232,6 +272,21 @@ class TestModloaderPipeline(unittest.TestCase):
                     exe_path.write_bytes(cur_bytes + b"EXTRA")
                     detail3 = modloader.get_patch_detail(str(game_root), str(exe_path))
                     self.assertEqual(m_hook.call_count, 2)
+
+                    # Legacy name selected: speedmod.js hook counts as active ModLoader hook
+                    modloader.set_use_legacy_script_name(True)
+                    (bin_dir / "speedmod.js").write_text("// legacy-ok", encoding="utf-8")
+                    m_hook.return_value = "speedmod.js"
+                    legacy_detail = modloader.get_patch_detail(str(game_root), str(exe_path))
+                    self.assertEqual(legacy_detail["loader_script_name"], "speedmod.js")
+                    self.assertEqual(legacy_detail["status"], "modloader+safecut")
+                    self.assertEqual(legacy_detail["js_hook"], "speedmod.js")
+                    self.assertTrue(legacy_detail["has_toolkit"])
+                    self.assertTrue(legacy_detail["loader_script_exists"])
+                    self.assertEqual(
+                        legacy_detail["loader_script_size"], len(b"// legacy-ok")
+                    )
+                    self.assertTrue(legacy_detail["use_legacy_script_name"])
             finally:
                 pe_pipeline.invalidate_status_cache()
                 config._DEFAULT_STORE = orig_store

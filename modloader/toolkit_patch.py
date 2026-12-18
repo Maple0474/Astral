@@ -6,11 +6,14 @@ import io
 import struct
 import zipfile
 
-from modloader.boot_jbin import LOADER_SCRIPT_NAME, build_patched_boot_blob_bytes
+from modloader.boot_jbin import (
+    LEGACY_SCRIPT_NAME,
+    LOADER_SCRIPT_NAME,
+    SCRIPT_NAMES,
+    build_patched_boot_blob_bytes,
+)
 from modloader.pe_utils import PE, PEError
 from modloader.plpck import build_plpck, parse_plpck_dict
-
-LEGACY_SCRIPT_NAME = "speedmod.js"
 SCBZ_MAGIC = b"SCBZ\x5a"
 SCBZ_HDR_LEN = 9
 _XOR_TABLE = bytes(i ^ 0x5A for i in range(256))
@@ -51,10 +54,9 @@ def detect_js_hook(exe_bytes: bytes) -> str:
     boot_val = _read_boot_val(exe_bytes)
     if not boot_val:
         return "none"
-    if LOADER_SCRIPT_NAME.encode("ascii") in boot_val:
-        return LOADER_SCRIPT_NAME
-    if LEGACY_SCRIPT_NAME.encode("ascii") in boot_val:
-        return LEGACY_SCRIPT_NAME
+    for script_name in SCRIPT_NAMES:
+        if script_name.encode("ascii") in boot_val:
+            return script_name
     return "none"
 
 
@@ -84,10 +86,7 @@ def is_exe_vanilla(exe_bytes: bytes, payload_off: int | None = None, payload_sz:
     if "boot.js" not in entries:
         return False
     boot_val = entries["boot.js"][1]
-    return (
-        LOADER_SCRIPT_NAME.encode("ascii") not in boot_val
-        and LEGACY_SCRIPT_NAME.encode("ascii") not in boot_val
-    )
+    return all(name.encode("ascii") not in boot_val for name in SCRIPT_NAMES)
 
 
 def _assemble_zip(entries_list: list[tuple[zipfile.ZipInfo, bytes]], pad_len: int | None) -> bytes:
@@ -148,8 +147,17 @@ def build_exact_size_patched_zip(
     return final_zip
 
 
-def patch_exe_bytes(src_bytes: bytes) -> bytes:
-    """Apply Toolkit RES(242, 241) speedmod.js boot hook in memory (zero header/text diffs)."""
+def patch_exe_bytes(
+    src_bytes: bytes,
+    script_name: str = LOADER_SCRIPT_NAME,
+) -> bytes:
+    """Apply the RES(242, 241) JS boot hook for ``script_name`` in memory.
+
+    ``script_name`` may be ``modloader.js`` (default) or the legacy
+    ``speedmod.js`` name used by other tooling. Zero header/text diffs.
+    """
+    if script_name not in SCRIPT_NAMES:
+        raise ValueError(f"Unsupported boot hook script name: {script_name!r}")
     _, res_off, orig_res_size = find_res_242_entry(src_bytes)
     orig_hdr = src_bytes[res_off : res_off + SCBZ_HDR_LEN]
     if orig_hdr[:5] != SCBZ_MAGIC:
@@ -163,7 +171,7 @@ def patch_exe_bytes(src_bytes: bytes) -> bytes:
         init_jbin = zf.read("pre/bin/x86_64/init.jbin")
     _, _, _, init_entries = parse_plpck_dict(init_jbin)
     boot_orig = init_entries["boot.js"][1]
-    boot_patched = build_patched_boot_blob_bytes(boot_orig)
+    boot_patched = build_patched_boot_blob_bytes(boot_orig, script_name=script_name)
     new_zip = build_exact_size_patched_zip(orig_zip, boot_patched, target_zip_size)
     enc_payload = SCBZ_MAGIC + struct.pack("<I", len(new_zip)) + xor_5a(new_zip)
     if len(enc_payload) != orig_res_size:

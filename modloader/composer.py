@@ -11,10 +11,10 @@ from pathlib import Path
 from typing import Any, Callable
 
 from core import paths
+from modloader.boot_jbin import LEGACY_SCRIPT_NAME, LOADER_SCRIPT_NAME, SCRIPT_NAMES
 from modloader.models import ModManifest, ModManifestError
 from modloader.registry import get_mod_options
 
-LOADER_SCRIPT_NAME = "modloader.js"
 EMPTY_SPEEDMOD_HEADER = "// CZN ModLoader: no active mods\n"
 _LEFTOVER_TOKENS = ("__SKIN_TABLE__", "/* __INJECT_T2S_DICT__ */", "@V@")
 _REGEX_PREV_CHARS = set("([{},;:=!?&|^~+-*/%<>")
@@ -345,18 +345,21 @@ def write_loader_js(
     content: str,
     check_syntax: bool = True,
     log: Callable[[str], None] | None = None,
+    script_name: str = LOADER_SCRIPT_NAME,
 ) -> Path:
-    """Atomically write ``<game_bin_dir>/modloader.js`` after pure-Python JS validation."""
+    """Atomically write ``<game_bin_dir>/<script_name>`` after pure-Python JS validation."""
+    if script_name not in SCRIPT_NAMES:
+        raise ValueError(f"Unsupported loader script name: {script_name!r}")
     if check_syntax:
         ok, detail = validate_js_source(content)
         if not ok:
-            raise RuntimeError(f"Composed {LOADER_SCRIPT_NAME} failed validation: {detail}")
+            raise RuntimeError(f"Composed {script_name} failed validation: {detail}")
         if log:
             log("[modloader] JS validation passed (pure-Python)")
 
     game_bin_dir.mkdir(parents=True, exist_ok=True)
-    target = game_bin_dir / LOADER_SCRIPT_NAME
-    tmp = game_bin_dir / f"{LOADER_SCRIPT_NAME}.tmp"
+    target = game_bin_dir / script_name
+    tmp = game_bin_dir / f"{script_name}.tmp"
     tmp.write_text(content, encoding="utf-8", newline="\n")
     os.replace(tmp, target)
     return target

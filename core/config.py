@@ -154,6 +154,7 @@ def _normalize_sections(raw: dict) -> dict:
         data["modloader"] = modloader
     modloader.setdefault("enabled", True)
     modloader.setdefault("use_ucldr", False)
+    modloader.setdefault("use_legacy_script_name", False)
     modloader.setdefault("safecut_tier", 4)
     if not isinstance(modloader.get("mods"), dict):
         modloader["mods"] = {}

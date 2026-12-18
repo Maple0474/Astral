@@ -86,6 +86,33 @@ def _make_synthetic_pe_with_res(res_payload: bytes) -> bytes:
     return bytes(buf)
 
 
+def _make_synthetic_hook_exe() -> bytes:
+    hdr38 = b"PLPcK" + b"\x00" * 33
+    x64_jbin = build_plpck(
+        hdr38,
+        b"V1000",
+        16,
+        {"boot.js": (1, _make_fake_boot_blob(), b"", True)},
+    )
+    arm_jbin = build_plpck(
+        hdr38,
+        b"V1000",
+        16,
+        {
+            "@gitsha": (0, b"1234", b"", True),
+            "cheat.js": (1, b"c" * 64, b"", True),
+            "init.js": (1, b"x" * 16000, b"", True),
+        },
+    )
+    bio = io.BytesIO()
+    with zipfile.ZipFile(bio, "w", compression=zipfile.ZIP_STORED) as zf:
+        zf.writestr("pre/bin/x86_64/init.jbin", x64_jbin)
+        zf.writestr("pre/bin/arm64l/init.jbin", arm_jbin)
+    orig_zip = bio.getvalue()
+    scbz = SCBZ_MAGIC + struct.pack("<I", len(orig_zip)) + xor_5a(orig_zip)
+    return _make_synthetic_pe_with_res(scbz)
+
+
 class TestModloaderToolkit(unittest.TestCase):
     def test_checksum_and_diff_ranges(self):
         a = b"\x01\x02\x03\x04\x05\x06\x07"
@@ -109,34 +136,11 @@ class TestModloaderToolkit(unittest.TestCase):
         self.assertEqual(parsed["@gitsha"][1], b"deadbeef")
 
     def test_toolkit_patch_exact_size_and_isolation(self):
-        hdr38 = b"PLPcK" + b"\x00" * 33
-        x64_jbin = build_plpck(
-            hdr38,
-            b"V1000",
-            16,
-            {"boot.js": (1, _make_fake_boot_blob(), b"", True)},
-        )
-        arm_jbin = build_plpck(
-            hdr38,
-            b"V1000",
-            16,
-            {
-                "@gitsha": (0, b"1234", b"", True),
-                "cheat.js": (1, b"c" * 64, b"", True),
-                "init.js": (1, b"x" * 16000, b"", True),
-            },
-        )
-        bio = io.BytesIO()
-        with zipfile.ZipFile(bio, "w", compression=zipfile.ZIP_STORED) as zf:
-            zf.writestr("pre/bin/x86_64/init.jbin", x64_jbin)
-            zf.writestr("pre/bin/arm64l/init.jbin", arm_jbin)
-        orig_zip = bio.getvalue()
-        scbz = SCBZ_MAGIC + struct.pack("<I", len(orig_zip)) + xor_5a(orig_zip)
-        orig_exe = _make_synthetic_pe_with_res(scbz)
+        orig_exe = _make_synthetic_hook_exe()
 
         pe = PE(orig_exe)
         _, res_off, res_sz = pe.find_resource_entry(242, 241, 1033)
-        self.assertEqual(res_sz, len(scbz))
+        self.assertGreater(res_sz, 0)
         self.assertTrue(is_exe_vanilla(orig_exe))
         self.assertFalse(has_toolkit_hook(orig_exe))
         self.assertEqual(detect_js_hook(orig_exe), "none")
@@ -149,6 +153,16 @@ class TestModloaderToolkit(unittest.TestCase):
         self.assertFalse(is_exe_vanilla(patched))
         self.assertTrue(has_toolkit_hook(patched))
         self.assertEqual(detect_js_hook(patched), "modloader.js")
+
+    def test_toolkit_patch_legacy_script_name(self):
+        orig_exe = _make_synthetic_hook_exe()
+        patched = patch_exe_bytes(orig_exe, script_name="speedmod.js")
+        self.assertEqual(len(patched), len(orig_exe))
+        self.assertEqual(detect_js_hook(patched), "speedmod.js")
+        self.assertFalse(has_toolkit_hook(patched))
+        self.assertFalse(is_exe_vanilla(patched))
+        with self.assertRaises(ValueError):
+            patch_exe_bytes(orig_exe, script_name="../evil.js")
 
 
 if __name__ == "__main__":

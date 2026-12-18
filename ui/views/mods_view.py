@@ -163,6 +163,14 @@ class ModsView:
         self._ucldr_hint_text = ft.Text(
             self._ucldr_hint_value(), size=11.5, color=C_DIM
         )
+        self._legacy_script_switch = ft.Switch(
+            value=modloader.get_use_legacy_script_name(),
+            scale=0.85,
+            on_change=self._on_legacy_script_toggle,
+        )
+        self._legacy_script_hint_text = ft.Text(
+            self._legacy_script_hint_value(), size=11.5, color=C_DIM
+        )
 
         controls_bar = ft.Container(
             padding=ft.Padding.symmetric(horizontal=16, vertical=12),
@@ -188,6 +196,17 @@ class ModsView:
                         vertical_alignment=ft.CrossAxisAlignment.CENTER,
                     ),
                     self._ucldr_hint_text,
+                    ft.Row(
+                        [
+                            reg_text(
+                                "mods.use_legacy_script_label", size=13, color=C_FG
+                            ),
+                            ft.Container(expand=True),
+                            self._legacy_script_switch,
+                        ],
+                        vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                    ),
+                    self._legacy_script_hint_text,
                 ],
                 spacing=6,
             ),
@@ -259,6 +278,13 @@ class ModsView:
             else t("mods.use_ucldr_hint_off")
         )
 
+    def _legacy_script_hint_value(self) -> str:
+        return (
+            t("mods.use_legacy_script_hint_on")
+            if modloader.get_use_legacy_script_name()
+            else t("mods.use_legacy_script_hint_off")
+        )
+
     def _build_option_controls(self, manifest: ModManifest) -> list[ft.Control]:
         opts = modloader.get_mod_options(manifest)
         ctrls: list[ft.Control] = []
@@ -311,6 +337,7 @@ class ModsView:
         """Update launch plan and switches immediately with zero exe disk reads."""
         master_on = modloader.get_master_enabled()
         ucldr_on = modloader.get_use_ucldr()
+        legacy_script_on = modloader.get_use_legacy_script_name()
         tier = modloader.get_safecut_tier()
         enabled_count = 0
         if master_on:
@@ -324,6 +351,8 @@ class ModsView:
         self._master_switch.value = master_on
         self._ucldr_switch.value = ucldr_on
         self._ucldr_hint_text.value = self._ucldr_hint_value()
+        self._legacy_script_switch.value = legacy_script_on
+        self._legacy_script_hint_text.value = self._legacy_script_hint_value()
         plan_text_map = {
             "vanilla": t("mods.plan_vanilla"),
             "modloader": t("mods.plan_modloader", count=enabled_count),
@@ -339,6 +368,8 @@ class ModsView:
             self._master_switch.update()
             self._ucldr_switch.update()
             self._ucldr_hint_text.update()
+            self._legacy_script_switch.update()
+            self._legacy_script_hint_text.update()
             self._detail_plan_text.update()
             self._patch_hint_text.update()
 
@@ -346,12 +377,29 @@ class ModsView:
         """Render pre-computed exe patch status dict on UI thread (zero disk I/O)."""
         self._last_detail = dict(detail)
         status = detail["status"]
+        script_name = str(
+            detail.get("loader_script_name") or modloader.get_loader_script_name()
+        )
+        legacy_name_active = detail.get("js_hook") == "speedmod.js" and status in (
+            "modloader",
+            "modloader+safecut",
+        )
         status_map = {
             "vanilla": ("mods.patch_status_vanilla", C_DIM),
-            "modloader": ("mods.patch_status_modloader", C_OK),
+            "modloader": (
+                "mods.patch_status_modloader_legacy"
+                if legacy_name_active
+                else "mods.patch_status_modloader",
+                C_OK,
+            ),
             "legacy_toolkit": ("mods.patch_status_legacy_toolkit", C_WARN),
             "safecut": ("mods.patch_status_safecut", C_OK),
-            "modloader+safecut": ("mods.patch_status_modloader_safecut", C_OK),
+            "modloader+safecut": (
+                "mods.patch_status_modloader_safecut_legacy"
+                if legacy_name_active
+                else "mods.patch_status_modloader_safecut",
+                C_OK,
+            ),
             "legacy_toolkit+safecut": ("mods.patch_status_legacy_toolkit_safecut", C_WARN),
             "missing": ("mods.patch_status_missing", C_WARN),
             "unknown": ("mods.patch_status_unknown", C_WARN),
@@ -373,13 +421,21 @@ class ModsView:
             )
             hook_map = {
                 "modloader.js": t("mods.hook_modloader"),
-                "speedmod.js": t("mods.hook_legacy"),
+                "speedmod.js": (
+                    t("mods.hook_speedmod_active")
+                    if script_name == "speedmod.js"
+                    else t("mods.hook_legacy")
+                ),
                 "none": t("mods.hook_none"),
             }
             script_desc = (
-                t("mods.script_present", size=_fmt_size(int(detail.get("loader_script_size") or 0)))
+                t(
+                    "mods.script_present",
+                    name=script_name,
+                    size=_fmt_size(int(detail.get("loader_script_size") or 0)),
+                )
                 if detail.get("loader_script_exists")
-                else t("mods.script_missing")
+                else t("mods.script_missing", name=script_name)
             )
             self._detail_hook_text.value = t(
                 "mods.exe_detail_hook",
@@ -426,6 +482,8 @@ class ModsView:
             self._master_switch.update()
             self._ucldr_switch.update()
             self._ucldr_hint_text.update()
+            self._legacy_script_switch.update()
+            self._legacy_script_hint_text.update()
             self._detail_file_text.update()
             self._detail_hook_text.update()
             self._detail_safecut_text.update()
@@ -462,6 +520,18 @@ class ModsView:
         modloader.set_use_ucldr(val)
         self._notify_config_changed()
         self._log_msg("mods.ucldr_log", state=lazy("word.enabled" if val else "word.disabled"))
+
+    def _on_legacy_script_toggle(self, e) -> None:
+        val = bool(e.control.value)
+        modloader.set_use_legacy_script_name(val)
+        self._notify_config_changed()
+        self._log_msg(
+            "mods.legacy_script_log",
+            state=lazy("word.enabled" if val else "word.disabled"),
+        )
+        # Re-interpret the current exe hook relative to the newly selected script name.
+        if self._on_request_refresh is not None:
+            self._on_request_refresh(False)
 
     def _on_mod_toggle(self, mod_id: str, enabled: bool) -> None:
         modloader.set_mod_enabled(mod_id, enabled)

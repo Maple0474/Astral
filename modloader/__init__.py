@@ -17,7 +17,9 @@ def is_available() -> bool:
 
 def get_patch_status(install_root: str, game_exe_path: str | None = None) -> str:
     """Return current executable patch status ('vanilla'|'modloader'|'legacy_toolkit'|'safecut'|'modloader+safecut'|'legacy_toolkit+safecut'|'missing'|'unknown')."""
-    return pe_pipeline.detect_status(install_root, game_exe_path)["status"]
+    return pe_pipeline.detect_status(
+        install_root, game_exe_path, loader_script_name=get_loader_script_name()
+    )["status"]
 
 
 def invalidate_status_cache() -> None:
@@ -25,7 +27,10 @@ def invalidate_status_cache() -> None:
 
 
 def get_patch_detail(install_root: str, game_exe_path: str | None = None) -> dict[str, Any]:
-    detail = pe_pipeline.detect_status(install_root, game_exe_path)
+    loader_script_name = get_loader_script_name()
+    detail = pe_pipeline.detect_status(
+        install_root, game_exe_path, loader_script_name=loader_script_name
+    )
     master_on = get_master_enabled()
     ucldr_on = get_use_ucldr()
     mod_states = config.get("modloader", "mods", default={}) or {}
@@ -40,6 +45,8 @@ def get_patch_detail(install_root: str, game_exe_path: str | None = None) -> dic
         plan = "modloader+safecut" if need_js else "safecut"
     detail["master_enabled"] = master_on
     detail["use_ucldr"] = ucldr_on
+    detail["use_legacy_script_name"] = get_use_legacy_script_name()
+    detail["loader_script_name"] = loader_script_name
     detail["safecut_tier"] = get_safecut_tier()
     detail["enabled_mod_count"] = enabled_count
     detail["next_launch_plan"] = plan
@@ -64,6 +71,26 @@ def get_use_ucldr() -> bool:
 
 def set_use_ucldr(enabled: bool) -> bool:
     return bool(config.set_value("modloader", "use_ucldr", value=bool(enabled)))
+
+
+def get_use_legacy_script_name() -> bool:
+    """Whether the generated hook script uses the legacy ``speedmod.js`` name."""
+    return config.get_bool("modloader", "use_legacy_script_name", default=False)
+
+
+def set_use_legacy_script_name(enabled: bool) -> bool:
+    return bool(
+        config.set_value(
+            "modloader", "use_legacy_script_name", value=bool(enabled)
+        )
+    )
+
+
+def get_loader_script_name() -> str:
+    """Return the configured hook script file name (modern or legacy)."""
+    if get_use_legacy_script_name():
+        return composer.LEGACY_SCRIPT_NAME
+    return composer.LOADER_SCRIPT_NAME
 
 
 def get_safecut_tier() -> int:
@@ -105,11 +132,12 @@ def pre_launch(
     log: Callable[[str], None] | None = None,
     use_ucldr: bool | None = None,
 ) -> bool:
-    """Prepare exe PE patches (Toolkit + Safecut) and compose bin/speedmod.js before launch."""
+    """Prepare exe PE patches (Toolkit + Safecut) and compose the loader script before launch."""
     try:
         master_on = get_master_enabled()
         ucldr_on = get_use_ucldr() if use_ucldr is None else bool(use_ucldr)
         sc_tier = get_safecut_tier()
+        loader_script_name = get_loader_script_name()
         mod_states = config.get("modloader", "mods", default={}) or {}
 
         if master_on:
@@ -126,11 +154,16 @@ def pre_launch(
             need_js_hook=need_js_hook,
             safecut_tier=sc_tier,
             log=log,
+            loader_script_name=loader_script_name,
         )
 
         content, loaded_ids = composer.compose_loader_js(enabled_mods, mod_states)
         out_js = composer.write_loader_js(
-            Path(game_exe_path).parent, content, check_syntax=True, log=log
+            Path(game_exe_path).parent,
+            content,
+            check_syntax=True,
+            log=log,
+            script_name=loader_script_name,
         )
         if log:
             mods_desc = ", ".join(loaded_ids) if loaded_ids else "none"

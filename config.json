@@ -50,6 +50,7 @@
  "modloader": {
   "enabled": true,
   "use_ucldr": false,
+  "use_legacy_script_name": false,
   "safecut_tier": 4,
   "mods": {}
  },
