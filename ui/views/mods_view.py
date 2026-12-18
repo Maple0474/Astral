@@ -8,7 +8,7 @@ from typing import Callable
 import flet as ft
 
 import modloader
-from core import paths
+from core import config, paths
 from core.i18n import lazy, t
 from modloader.models import ModManifest
 from ui.components.mod_card import ModCard
@@ -39,6 +39,9 @@ class ModsView:
         self._on_config_changed = on_config_changed
         self._cards: list[ModCard] = []
         self._last_detail: dict | None = None
+        self._settings_expanded = config.get_bool(
+            "ui", "mods_settings_expanded", default=False
+        )
 
         self._patch_badge_dot = ft.Container(
             width=8, height=8, border_radius=4, bgcolor=C_DIM
@@ -116,8 +119,6 @@ class ModsView:
                     spacing=3,
                     expand=True,
                 ),
-                btn_refresh,
-                btn_open_dir,
             ],
             spacing=10,
             vertical_alignment=ft.CrossAxisAlignment.CENTER,
@@ -172,43 +173,90 @@ class ModsView:
             self._legacy_script_hint_value(), size=11.5, color=C_DIM
         )
 
-        controls_bar = ft.Container(
-            padding=ft.Padding.symmetric(horizontal=16, vertical=12),
+        self._settings_summary_text = ft.Text(
+            self._global_settings_summary(),
+            size=11.5,
+            color=C_DIM,
+            max_lines=1,
+            overflow=ft.TextOverflow.ELLIPSIS,
+            expand=True,
+        )
+        self._settings_chevron = ft.Icon(
+            ft.Icons.EXPAND_LESS if self._settings_expanded else ft.Icons.EXPAND_MORE,
+            size=20,
+            color=C_DIM,
+        )
+        self._settings_header = ft.Container(
+            content=ft.Row(
+                [
+                    ft.Icon(ft.Icons.TUNE, size=16, color=C_DIM),
+                    reg_text(
+                        "mods.global_settings_title",
+                        size=13,
+                        weight=ft.FontWeight.BOLD,
+                        color=C_FG,
+                    ),
+                    self._settings_summary_text,
+                    self._settings_chevron,
+                ],
+                spacing=8,
+                vertical_alignment=ft.CrossAxisAlignment.CENTER,
+            ),
+            padding=ft.Padding.symmetric(horizontal=4, vertical=6),
+            border_radius=8,
+            on_click=self._on_toggle_global_settings,
+        )
+        self._settings_divider = ft.Container(
+            height=1,
+            bgcolor=C_BORDER,
+            visible=self._settings_expanded,
+        )
+        self._settings_body = ft.Column(
+            [
+                ft.Row(
+                    [
+                        reg_text("mods.master_enable_label", size=13, color=C_FG),
+                        ft.Container(expand=True),
+                        self._master_switch,
+                    ],
+                    vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                ),
+                ft.Row(
+                    [
+                        reg_text("mods.use_ucldr_label", size=13, color=C_FG),
+                        ft.Container(expand=True),
+                        self._ucldr_switch,
+                    ],
+                    vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                ),
+                self._ucldr_hint_text,
+                ft.Row(
+                    [
+                        reg_text(
+                            "mods.use_legacy_script_label", size=13, color=C_FG
+                        ),
+                        ft.Container(expand=True),
+                        self._legacy_script_switch,
+                    ],
+                    vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                ),
+                self._legacy_script_hint_text,
+            ],
+            spacing=6,
+            visible=self._settings_expanded,
+        )
+        self._settings_card = ft.Container(
+            padding=ft.Padding.symmetric(horizontal=16, vertical=10),
             bgcolor=C_PANEL,
             border_radius=10,
             border=ft.Border.all(1, C_BORDER),
             content=ft.Column(
                 [
-                    ft.Row(
-                        [
-                            reg_text("mods.master_enable_label", size=13, color=C_FG),
-                            ft.Container(expand=True),
-                            self._master_switch,
-                        ],
-                        vertical_alignment=ft.CrossAxisAlignment.CENTER,
-                    ),
-                    ft.Row(
-                        [
-                            reg_text("mods.use_ucldr_label", size=13, color=C_FG),
-                            ft.Container(expand=True),
-                            self._ucldr_switch,
-                        ],
-                        vertical_alignment=ft.CrossAxisAlignment.CENTER,
-                    ),
-                    self._ucldr_hint_text,
-                    ft.Row(
-                        [
-                            reg_text(
-                                "mods.use_legacy_script_label", size=13, color=C_FG
-                            ),
-                            ft.Container(expand=True),
-                            self._legacy_script_switch,
-                        ],
-                        vertical_alignment=ft.CrossAxisAlignment.CENTER,
-                    ),
-                    self._legacy_script_hint_text,
+                    self._settings_header,
+                    self._settings_divider,
+                    self._settings_body,
                 ],
-                spacing=6,
+                spacing=8,
             ),
         )
 
@@ -249,6 +297,30 @@ class ModsView:
             scroll=ft.ScrollMode.AUTO,
         )
 
+        self._mods_count_text = ft.Text("0", size=11, color=C_DIM)
+        mods_header = ft.Row(
+            [
+                ft.Icon(ft.Icons.EXTENSION_OUTLINED, size=16, color=C_DIM),
+                reg_text(
+                    "mods.list_title",
+                    size=13,
+                    weight=ft.FontWeight.BOLD,
+                    color=C_FG,
+                ),
+                ft.Container(
+                    padding=ft.Padding.symmetric(horizontal=8, vertical=2),
+                    bgcolor=C_PANEL_2,
+                    border_radius=999,
+                    content=self._mods_count_text,
+                ),
+                ft.Container(expand=True),
+                btn_refresh,
+                btn_open_dir,
+            ],
+            spacing=8,
+            vertical_alignment=ft.CrossAxisAlignment.CENTER,
+        )
+
         self.control = ft.Container(
             margin=ft.Margin.symmetric(horizontal=16),
             expand=True,
@@ -261,7 +333,8 @@ class ModsView:
                         color=C_FG,
                     ),
                     patch_bar,
-                    controls_bar,
+                    self._settings_card,
+                    mods_header,
                     self._mods_list,
                 ],
                 spacing=12,
@@ -285,6 +358,38 @@ class ModsView:
             else t("mods.use_legacy_script_hint_off")
         )
 
+    def _global_settings_summary(self) -> str:
+        state = (
+            t("word.enabled")
+            if modloader.get_master_enabled()
+            else t("word.disabled")
+        )
+        mode = t("home.mode_ucldr") if modloader.get_use_ucldr() else t("home.mode_safecut")
+        return t(
+            "mods.global_summary",
+            state=state,
+            mode=mode,
+            script=modloader.get_loader_script_name(),
+        )
+
+    def _on_toggle_global_settings(self, e=None) -> None:
+        self._settings_expanded = not self._settings_expanded
+        try:
+            config.save_ui_setting(
+                "mods_settings_expanded", self._settings_expanded
+            )
+        except Exception as exc:
+            self._log_msg("gui.log.config_write_err", err=exc)
+        self._settings_body.visible = self._settings_expanded
+        self._settings_divider.visible = self._settings_expanded
+        self._settings_chevron.icon = (
+            ft.Icons.EXPAND_LESS
+            if self._settings_expanded
+            else ft.Icons.EXPAND_MORE
+        )
+        if self._settings_card.page:
+            self._settings_card.update()
+
     def _build_option_controls(self, manifest: ModManifest) -> list[ft.Control]:
         opts = modloader.get_mod_options(manifest)
         ctrls: list[ft.Control] = []
@@ -304,6 +409,7 @@ class ModsView:
     def reload_mods(self, do_update: bool = True) -> None:
         manifests = modloader.list_mods()
         self._cards = []
+        self._mods_count_text.value = str(len(manifests))
         if not manifests:
             self._mods_list.controls = [self._empty_state]
         else:
@@ -324,6 +430,7 @@ class ModsView:
             self._mods_list.controls = cards_controls
 
         if do_update and self._mods_list.page:
+            self._mods_count_text.update()
             self._mods_list.update()
 
     def set_checking(self, do_update: bool = True) -> None:
@@ -353,6 +460,7 @@ class ModsView:
         self._ucldr_hint_text.value = self._ucldr_hint_value()
         self._legacy_script_switch.value = legacy_script_on
         self._legacy_script_hint_text.value = self._legacy_script_hint_value()
+        self._settings_summary_text.value = self._global_settings_summary()
         plan_text_map = {
             "vanilla": t("mods.plan_vanilla"),
             "modloader": t("mods.plan_modloader", count=enabled_count),
@@ -370,6 +478,7 @@ class ModsView:
             self._ucldr_hint_text.update()
             self._legacy_script_switch.update()
             self._legacy_script_hint_text.update()
+            self._settings_summary_text.update()
             self._detail_plan_text.update()
             self._patch_hint_text.update()
 

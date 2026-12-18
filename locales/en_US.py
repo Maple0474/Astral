@@ -70,6 +70,9 @@ MESSAGES: dict[str, str] = {
     "logs.jump_latest": "Jump to latest",
 
     "mods.title": "Mods",
+    "mods.list_title": "Installed mods",
+    "mods.global_settings_title": "Global settings",
+    "mods.global_summary": "Loader: {state} · {mode} · {script}",
     "mods.patch_status_label": "Game EXE modification status",
     "mods.patch_status_unpatched": "Unpatched",
     "mods.patch_status_vanilla": "Vanilla (clean)",

@@ -66,6 +66,9 @@
   "log_autoscroll": true,
   "ui_max_log_lines": 2000,
   "launch_video_enabled": true,
-  "launch_video_volume": 30
+  "launch_video_volume": 30,
+  "mods_settings_expanded": false,
+  "window_width": 1120,
+  "window_height": 680
  }
 }

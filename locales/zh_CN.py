@@ -56,6 +56,9 @@ MESSAGES: dict[str, str] = {
     "logs.jump_latest": "跳到最新",
 
     "mods.title": "模组管理",
+    "mods.list_title": "已安装模组",
+    "mods.global_settings_title": "全局设置",
+    "mods.global_summary": "加载器：{state} · {mode} · {script}",
     "mods.patch_status_label": "当前游戏 EXE 修改情况",
     "mods.patch_status_unpatched": "未打补丁",
     "mods.patch_status_vanilla": "原版纯净 (Vanilla)",

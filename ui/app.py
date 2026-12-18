@@ -39,6 +39,64 @@ from ui.views.mods_view import ModsView
 from ui.views.settings_view import SettingsView
 
 
+_WINDOW_DEFAULT_WIDTH = 1120
+_WINDOW_DEFAULT_HEIGHT = 680
+_WINDOW_MIN_WIDTH = 920
+_WINDOW_MIN_HEIGHT = 600
+_WINDOW_SAVE_DELAY = 0.6
+
+
+def _virtual_screen_size() -> tuple[int, int]:
+    """Return the virtual desktop size in logical pixels, or (0, 0) if unknown."""
+    if os.name != "nt":
+        return (0, 0)
+    try:
+        import ctypes
+
+        user32 = ctypes.windll.user32
+        return int(user32.GetSystemMetrics(78)), int(user32.GetSystemMetrics(79))
+    except Exception:
+        return (0, 0)
+
+
+def _primary_work_area_size() -> tuple[int, int]:
+    """Return the primary monitor work area (excluding taskbar), or (0, 0)."""
+    if os.name != "nt":
+        return (0, 0)
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        rect = wintypes.RECT()
+        ok = ctypes.windll.user32.SystemParametersInfoW(
+            48, 0, ctypes.byref(rect), 0  # SPI_GETWORKAREA
+        )
+        if ok:
+            return int(rect.right - rect.left), int(rect.bottom - rect.top)
+    except Exception:
+        pass
+    return (0, 0)
+
+
+def _default_window_chrome() -> tuple[float, float]:
+    """Estimate native frame size (width, height) for a standard resizable window."""
+    try:
+        import ctypes
+
+        user32 = ctypes.windll.user32
+        frame_w = int(user32.GetSystemMetrics(32))  # SM_CXSIZEFRAME
+        frame_h = int(user32.GetSystemMetrics(33))  # SM_CYSIZEFRAME
+        padded = int(user32.GetSystemMetrics(92))  # SM_CXPADDEDBORDER
+        caption = int(user32.GetSystemMetrics(4))  # SM_CYCAPTION
+        w = 2.0 * (frame_w + padded)
+        h = float(caption + 2 * (frame_h + padded))
+        if 8 <= w <= 200 and 16 <= h <= 200:
+            return w, h
+    except Exception:
+        pass
+    return 16.0, 39.0
+
+
 class _LineWriter(io.TextIOBase):
     """Redirect stdout from worker threads line-by-line into the GUI queue."""
 
@@ -77,6 +135,37 @@ class App:
         self._active_tab = "home"
         self._mods_check_busy = threading.Event()
         self._picker = ft.FilePicker()
+        # Window geometry is persisted under Wine/Proton too: the native frame
+        # offset is learned from resize events at runtime (not assumed from
+        # Windows metrics) and sizes are clamped to the current desktop.
+        self._win_persist = True
+        self._win_outer_w = _WINDOW_DEFAULT_WIDTH
+        self._win_outer_h = _WINDOW_DEFAULT_HEIGHT
+        self._win_chrome_w: float | None = None
+        self._win_chrome_h: float | None = None
+        self._win_maximized = False
+        self._win_save_timer: threading.Timer | None = None
+        self._win_ready = False
+        self._win_ready_timer: threading.Timer | None = None
+        if self._win_persist:
+            saved_w = config.get_int("ui", "window_width", default=0)
+            saved_h = config.get_int("ui", "window_height", default=0)
+            screen_w, screen_h = _virtual_screen_size()
+            if screen_w > 0:
+                saved_w = min(saved_w, screen_w)
+            if screen_h > 0:
+                saved_h = min(saved_h, screen_h)
+            if saved_w >= _WINDOW_MIN_WIDTH and saved_h >= _WINDOW_MIN_HEIGHT:
+                self._win_outer_w = saved_w
+                self._win_outer_h = saved_h
+        self._win_saved = (self._win_outer_w, self._win_outer_h)
+        if self._win_persist:
+            # Ignore transient geometry during the first layout pass so a startup
+            # resize event can never persist an intermediate window size.
+            ready_timer = threading.Timer(1.0, self._mark_window_ready)
+            ready_timer.daemon = True
+            ready_timer.start()
+            self._win_ready_timer = ready_timer
 
         p = self.page
         p.title = t("app.window_title")
@@ -110,10 +199,10 @@ class App:
             dialog_theme=ft.DialogTheme(bgcolor=C_PANEL),
         )
 
-        p.window.width = 1120
-        p.window.height = 680
-        p.window.min_width = 920
-        p.window.min_height = 600
+        p.window.width = self._win_outer_w
+        p.window.height = self._win_outer_h
+        p.window.min_width = _WINDOW_MIN_WIDTH
+        p.window.min_height = _WINDOW_MIN_HEIGHT
         p.window.prevent_close = True
         icon_path = paths.icon_file()
         if icon_path:
@@ -1016,6 +1105,82 @@ class App:
 
     def _on_page_resize(self, e) -> None:
         self.home_view.apply_qr_size(e.width, e.height)
+        self._track_window_size(e.width, e.height)
+
+    def _track_window_size(self, content_w, content_h) -> None:
+        if not self._win_persist or self._win_maximized:
+            return
+        try:
+            cw = float(content_w)
+            ch = float(content_h)
+        except (TypeError, ValueError):
+            return
+        if cw <= 0 or ch <= 0:
+            return
+        if self._win_chrome_w is None or self._win_chrome_h is None:
+            # The resize event reports the client area; window.width/height include
+            # the native frame. Learn that constant offset from the current window.
+            dw = self._win_outer_w - cw
+            dh = self._win_outer_h - ch
+            if 0 <= dw <= 200 and 0 <= dh <= 200:
+                self._win_chrome_w, self._win_chrome_h = dw, dh
+            elif self._win_ready:
+                self._win_chrome_w, self._win_chrome_h = _default_window_chrome()
+            else:
+                return
+        outer_w = max(_WINDOW_MIN_WIDTH, int(round(cw + self._win_chrome_w)))
+        outer_h = max(_WINDOW_MIN_HEIGHT, int(round(ch + self._win_chrome_h)))
+        screen_w, screen_h = _virtual_screen_size()
+        if screen_w > 0:
+            outer_w = min(outer_w, screen_w)
+        if screen_h > 0:
+            outer_h = min(outer_h, screen_h)
+        work_w, work_h = _primary_work_area_size()
+        if work_w > 0 and outer_w >= work_w - 2 and outer_h >= work_h - 2:
+            # Maximized without a MAXIMIZE event: keep the last normal size.
+            return
+        self._win_outer_w, self._win_outer_h = outer_w, outer_h
+        if not self._win_ready or (outer_w, outer_h) == self._win_saved:
+            return
+        self._schedule_window_size_save()
+
+    def _mark_window_ready(self) -> None:
+        self._win_ready_timer = None
+        self._win_ready = True
+        if (self._win_outer_w, self._win_outer_h) != self._win_saved:
+            self._schedule_window_size_save()
+
+    def _schedule_window_size_save(self) -> None:
+        if not self._win_persist:
+            return
+        if self._win_save_timer is not None:
+            self._win_save_timer.cancel()
+        timer = threading.Timer(_WINDOW_SAVE_DELAY, self._flush_window_size)
+        timer.daemon = True
+        self._win_save_timer = timer
+        timer.start()
+
+    def _cancel_window_size_save(self) -> None:
+        timer = self._win_save_timer
+        self._win_save_timer = None
+        if timer is not None:
+            timer.cancel()
+
+    def _flush_window_size(self) -> None:
+        self._win_save_timer = None
+        if not self._win_persist or not self._win_ready or self._win_maximized:
+            return
+        w, h = int(self._win_outer_w), int(self._win_outer_h)
+        if w < _WINDOW_MIN_WIDTH or h < _WINDOW_MIN_HEIGHT:
+            return
+        if (w, h) == self._win_saved:
+            return
+        try:
+            config.set_value("ui", "window_width", value=w)
+            config.set_value("ui", "window_height", value=h)
+            self._win_saved = (w, h)
+        except Exception as exc:
+            self.log_msg("gui.log.config_write_err", err=exc)
 
     async def choose_game_path(self, e=None) -> None:
         if self._busy.is_set():
@@ -1183,6 +1348,16 @@ class App:
         self.set_status("status.tray_restored")
 
     async def _on_window_event(self, e: ft.WindowEvent) -> None:
+        if e.type == ft.WindowEventType.MAXIMIZE:
+            self._win_maximized = True
+            self._cancel_window_size_save()
+            # Drop any maximized geometry picked up before the event arrived.
+            self._win_outer_w, self._win_outer_h = self._win_saved
+            return
+        if e.type == ft.WindowEventType.UNMAXIMIZE:
+            self._win_maximized = False
+            self._schedule_window_size_save()
+            return
         if e.type != ft.WindowEventType.CLOSE:
             return
         if self._tray is None:
@@ -1212,6 +1387,12 @@ class App:
         self.log_msg("gui.log.hidden_to_tray")
 
     async def _really_close(self) -> None:
+        if self._win_ready_timer is not None:
+            self._win_ready_timer.cancel()
+            self._win_ready_timer = None
+        self._cancel_window_size_save()
+        self._flush_window_size()
+        self._win_persist = False
         self._cancel.set()
         events.set_event_sink(None)
         if self.srv is not None:
